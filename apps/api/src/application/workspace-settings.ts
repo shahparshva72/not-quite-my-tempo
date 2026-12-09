@@ -234,19 +234,19 @@ export const saveReviewKey = (
       reviewKeyContext(workspaceId, provider.value),
     );
 
-    const previous = viewer.workspace.geminiKeyProvider;
+    const previous = viewer.workspace.reviewCredential;
 
     yield* WorkspaceRepository.use((store) =>
       store.saveReviewKeyWithAudit({
         workspaceId,
         actorUserId: access.userId,
-        previousLast4: viewer.workspace.geminiKeyLast4,
+        previousLast4: previous?.last4 ?? null,
         ciphertext,
         last4: apiKey.slice(-4),
         provider: provider.value,
         model:
-          previous !== null && vendorOf(previous) === vendor
-            ? viewer.workspace.reviewModel
+          previous !== null && vendorOf(previous.providerId) === vendor
+            ? previous.modelId
             : null,
       }),
     );
@@ -267,7 +267,9 @@ export const removeReviewKey = (access: SessionAccess, workspaceId: number) =>
     );
 
     // Removing a key that isn't there is a no-op, so repeats audit nothing.
-    if (viewer.workspace.geminiKeyLast4 === null) {
+    const credential = viewer.workspace.reviewCredential;
+
+    if (credential === null) {
       return;
     }
 
@@ -275,7 +277,7 @@ export const removeReviewKey = (access: SessionAccess, workspaceId: number) =>
       store.removeReviewKeyWithAudit({
         workspaceId,
         actorUserId: access.userId,
-        previousLast4: viewer.workspace.geminiKeyLast4,
+        previousLast4: credential.last4,
       }),
     );
 
@@ -291,21 +293,21 @@ export const decryptWorkspaceKey = (
   encryptionKey: string | undefined,
 ) =>
   Effect.gen(function* () {
-    if (workspace.geminiKeyCiphertext === null) {
+    const credential = workspace.reviewCredential;
+
+    if (credential === null) {
       return yield* new NoReviewKeyError();
     }
 
-    if (workspace.reviewKeyContextVersion !== 1) {
+    if (credential.encryptionContextVersion !== 1) {
       return yield* new UnsupportedReviewKeyContextError();
     }
 
-    // Keys saved before providers were recorded are Gemini API keys.
-    const provider: ReviewProvider =
-      workspace.geminiKeyProvider ?? "gemini_api";
+    const provider = credential.providerId;
 
     const apiKey = yield* decryptToken(
       encryptionKey,
-      workspace.geminiKeyCiphertext,
+      credential.ciphertext,
       reviewKeyContext(workspace.id, provider),
     );
 
@@ -374,13 +376,17 @@ export const saveReviewModel = (
     );
 
     const model = rawModel.trim();
+    const credential = viewer.workspace.reviewCredential;
 
     if (model !== "") {
-      const provider = viewer.workspace.geminiKeyProvider ?? "gemini_api";
+      const definition: ProviderDefinition | undefined =
+        credential === null
+          ? undefined
+          : PROVIDER_DEFINITIONS[credential.providerId];
 
-      const { validation }: ProviderDefinition = PROVIDER_DEFINITIONS[provider];
+      const validation = definition?.validation;
 
-      if (!(validation.modelPattern ?? MODEL_ID).test(model)) {
+      if (!(validation?.modelPattern ?? MODEL_ID).test(model)) {
         return yield* new ModelNotAllowedError({ model });
       }
 
@@ -392,7 +398,7 @@ export const saveReviewModel = (
         .listModels(key.provider, key.apiKey)
         .pipe(
           Effect.catchTag("ModelListUnavailableError", () =>
-            validation.model === "discovery-with-probe-fallback"
+            validation?.model === "discovery-with-probe-fallback"
               ? probeReviewModel(key, model)
               : Effect.fail(new ReviewKeyCheckUnavailableError()),
           ),
@@ -407,7 +413,7 @@ export const saveReviewModel = (
       store.saveReviewModelWithAudit({
         workspaceId,
         actorUserId: access.userId,
-        previousModel: viewer.workspace.reviewModel,
+        previousModel: credential?.modelId ?? null,
         model: model === "" ? null : model,
       }),
     );

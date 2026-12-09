@@ -163,6 +163,24 @@ describe("workspace settings: Gemini key", () => {
     expect((await workspaceKey())?.gemini_key_last4).toBe("_XYZ");
   });
 
+  it("renders the active credential rather than its legacy mirror", async () => {
+    geminiAnswers(200);
+    const cookie = await sessionCookie([3001], "admin");
+
+    await saveKey(cookie);
+    await env.DB.prepare(
+      "UPDATE workspace_review_credentials SET last4 = 'test' WHERE workspace_id = 1",
+    ).run();
+
+    const page = await (
+      await request("/workspaces/1/settings", { headers: { cookie } })
+    ).text();
+
+    expect(page).toContain("…test");
+    expect(page).not.toContain("…7890");
+    expect((await workspaceKey())?.gemini_key_last4).toBe("7890");
+  });
+
   it("saves a Vertex AI key after the Gemini API refuses it", async () => {
     const calls: string[] = [];
 

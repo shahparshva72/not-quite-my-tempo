@@ -21,7 +21,7 @@ import {
 } from "./errors.js";
 import type { ReviewerError } from "./errors.js";
 import { buildReviewUserPrompt, buildSystemPrompt } from "./prompt.js";
-import type { GeminiReviewInput } from "./prompt.js";
+import type { ReviewInput } from "./prompt.js";
 import {
   ANTHROPIC_VERSION,
   PROVIDER_DEFINITIONS,
@@ -29,7 +29,7 @@ import {
 } from "./providers.js";
 import type { ProtocolId, ProviderDefinition } from "./providers.js";
 import {
-  GeminiReview,
+  Review,
   geminiResponseJsonSchema,
   reviewJsonSchema,
 } from "./schema.js";
@@ -75,7 +75,7 @@ export interface ReviewUsage {
 }
 
 export interface ReviewResult {
-  readonly review: GeminiReview;
+  readonly review: Review;
   readonly provider: ReviewProvider;
   readonly model: string;
   readonly usage: ReviewUsage;
@@ -83,7 +83,7 @@ export interface ReviewResult {
 
 export interface ReviewerService {
   readonly review: (
-    input: GeminiReviewInput,
+    input: ReviewInput,
   ) => Effect.Effect<ReviewResult, ReviewerError>;
 }
 
@@ -332,7 +332,7 @@ const readGeminiStream = (provider: ReviewProvider, body: string) =>
 
 const geminiRequest = (
   config: ReviewerConfig,
-  input: GeminiReviewInput,
+  input: ReviewInput,
   provider: ProviderDefinition,
 ): ProviderRequest => ({
   url: geminiUrl(config, provider),
@@ -363,7 +363,7 @@ const geminiRequest = (
 
 const openAiRequest = (
   config: ReviewerConfig,
-  input: GeminiReviewInput,
+  input: ReviewInput,
   provider: ProviderDefinition,
 ): ProviderRequest => ({
   url: `${config.baseUrl ?? provider.baseUrl}/v1/responses`,
@@ -427,7 +427,7 @@ const openAiRequest = (
 // text constrained to the schema.
 const anthropicRequest = (
   config: ReviewerConfig,
-  input: GeminiReviewInput,
+  input: ReviewInput,
   provider: ProviderDefinition,
 ): ProviderRequest => ({
   url: `${config.baseUrl ?? provider.baseUrl}/v1/messages`,
@@ -485,7 +485,7 @@ const anthropicRequest = (
 
 const chatCompletionRequest = (
   config: ReviewerConfig,
-  input: GeminiReviewInput,
+  input: ReviewInput,
   provider: ProviderDefinition,
 ): ProviderRequest => {
   const body = {
@@ -578,7 +578,7 @@ const requestFailed = (
     detail: truncateDetail(String(cause)),
   });
 
-const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
+const requestReview = (config: ReviewerConfig, input: ReviewInput) =>
   Effect.gen(function* () {
     if (!Object.hasOwn(PROVIDER_DEFINITIONS, config.provider)) {
       return yield* new ReviewProviderError({
@@ -628,7 +628,7 @@ const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
     const reply = yield* request.read(body);
 
     const review = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(GeminiReview),
+      Schema.fromJsonString(Review),
     )(reply.reviewJson).pipe(
       Effect.mapError((cause) =>
         invalidOutput(

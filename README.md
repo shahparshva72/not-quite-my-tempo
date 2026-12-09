@@ -243,6 +243,21 @@ pnpm db:migrate:remote
 
 Migration application uses Wrangler authentication and the database configured in `apps/api/wrangler.jsonc`. The remote command requires a real database ID.
 
+### Review credential rollback window
+
+The active selection in `workspace_review_selections` and its entry in
+`workspace_review_credentials` are authoritative. The Worker still mirrors key
+and model changes to the legacy `workspaces.gemini_key_*` and `review_model`
+columns in the same batch. Migration `0020`'s credential and model triggers
+preserve compatibility with the previous Worker's legacy writes.
+
+After the rollback window closes, verify both stores agree and retire all
+rollback targets that access the legacy columns. First deploy a Worker that
+stops mirroring those columns and no longer references them. In a separate
+deploy, drop the two credential/model mirroring triggers and the legacy
+columns with a migration. The cleanup migration must remain compatible with
+the Worker that is already live when it runs.
+
 ## Routes
 
 ```sh

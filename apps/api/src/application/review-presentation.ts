@@ -1,7 +1,7 @@
 import { Match } from "effect";
 import type { Finding } from "@not-quite-my-tempo/db";
 import type {
-  GeminiReview,
+  Review,
   ReviewTone,
   ReviewVerdict,
 } from "@not-quite-my-tempo/reviewer";
@@ -116,7 +116,7 @@ const unanchoredSection = (unanchored: readonly Finding[]): string => {
 };
 
 export const buildReviewSummaryBody = (
-  review: GeminiReview,
+  review: Review,
   findings: readonly Finding[],
   unanchored: readonly Finding[],
   tone: ReviewTone,

@@ -12,6 +12,7 @@ export type {
   PriorFinding,
   PriorReview,
   RepositoryContext,
+  ReviewInput,
   ReviewIntensity,
   ReviewTone,
 } from "./prompt.js";
@@ -22,6 +23,8 @@ export {
   GeminiFinding,
   GeminiReview,
   geminiResponseJsonSchema,
+  Review,
+  ReviewFinding,
   reviewJsonSchema,
   ReviewVerdict,
 } from "./schema.js";

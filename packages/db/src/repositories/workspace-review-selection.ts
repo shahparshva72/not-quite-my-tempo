@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, getTableColumns } from "drizzle-orm";
 
 import {
   workspaceReviewCredentials,
@@ -6,13 +6,43 @@ import {
 } from "../schema/workspace-review-credentials.js";
 import { workspaces } from "../schema/workspaces.js";
 
-export type Workspace = typeof workspaces.$inferSelect & {
-  readonly reviewKeyContextVersion: number;
+const {
+  geminiKeyCiphertext: _ciphertext,
+  geminiKeyLast4: _last4,
+  geminiKeyProvider: _provider,
+  geminiKeyUpdatedAt: _updatedAt,
+  geminiKeyUpdatedBy: _updatedBy,
+  reviewModel: _model,
+  ...workspaceColumns
+} = getTableColumns(workspaces);
+
+const credentialColumns = {
+  ciphertext: workspaceReviewCredentials.ciphertext,
+  last4: workspaceReviewCredentials.last4,
+  providerId: workspaceReviewCredentials.providerId,
+  updatedAt: workspaceReviewCredentials.updatedAt,
+  encryptionContextVersion: workspaceReviewCredentials.encryptionContextVersion,
+};
+
+type Credential = Pick<
+  typeof workspaceReviewCredentials.$inferSelect,
+  keyof typeof credentialColumns
+>;
+
+export type ActiveReviewCredential = Credential & {
+  readonly modelId: string | null;
+};
+
+export type Workspace = Pick<
+  typeof workspaces.$inferSelect,
+  keyof typeof workspaceColumns
+> & {
+  readonly reviewCredential: ActiveReviewCredential | null;
 };
 
 export const workspaceReviewSelectionFields = {
-  workspace: workspaces,
-  credential: workspaceReviewCredentials,
+  workspace: workspaceColumns,
+  credential: credentialColumns,
   selection: workspaceReviewSelections,
 };
 
@@ -37,19 +67,13 @@ export const withActiveReviewCredential = ({
   credential,
   selection,
 }: {
-  workspace: typeof workspaces.$inferSelect;
-  credential: typeof workspaceReviewCredentials.$inferSelect | null;
+  workspace: Pick<Workspace, keyof typeof workspaceColumns>;
+  credential: Credential | null;
   selection: typeof workspaceReviewSelections.$inferSelect | null;
-}): Workspace =>
-  credential === null || selection === null
-    ? { ...workspace, reviewKeyContextVersion: 1 }
-    : {
-        ...workspace,
-        geminiKeyCiphertext: credential.ciphertext,
-        geminiKeyLast4: credential.last4,
-        geminiKeyProvider: credential.providerId,
-        geminiKeyUpdatedAt: credential.updatedAt,
-        geminiKeyUpdatedBy: credential.updatedBy,
-        reviewModel: selection.activeModelId,
-        reviewKeyContextVersion: credential.encryptionContextVersion,
-      };
+}): Workspace => ({
+  ...workspace,
+  reviewCredential:
+    credential === null || selection === null
+      ? null
+      : { ...credential, modelId: selection.activeModelId },
+});

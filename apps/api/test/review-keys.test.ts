@@ -436,7 +436,7 @@ describe("resolving the key inside the review step", () => {
     );
   });
 
-  it("backfills legacy ciphertext and falls back when the selection is absent", async () => {
+  it("uses backfilled ciphertext but ignores legacy keys without an active selection", async () => {
     const apiKey = "legacy-gemini-test-key";
     const model = "gemini-3.7-flash";
 
@@ -455,7 +455,9 @@ describe("resolving the key inside the review step", () => {
 
     const resolved = Result.succeed({ apiKey, provider: "gemini_api", model });
 
-    expect(await resolve("workspace")).toEqual(resolved);
+    expect(await resolve("workspace")).toEqual(
+      Result.fail(new GeminiKeyUnreadableError()),
+    );
 
     const backfill = credentialsMigration
       .split("--> statement-breakpoint")

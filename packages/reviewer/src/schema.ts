@@ -16,7 +16,7 @@ export const ReviewVerdict = Schema.Literals([
 
 export type ReviewVerdict = typeof ReviewVerdict.Type;
 
-export const GeminiFinding = Schema.Struct({
+export const ReviewFinding = Schema.Struct({
   filePath: Schema.NonEmptyString,
   line: Schema.NullOr(
     Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
@@ -28,15 +28,27 @@ export const GeminiFinding = Schema.Struct({
   message: Schema.NonEmptyString,
 });
 
-export type GeminiFinding = typeof GeminiFinding.Type;
+export type ReviewFinding = typeof ReviewFinding.Type;
 
-export const GeminiReview = Schema.Struct({
+export const Review = Schema.Struct({
   verdict: ReviewVerdict,
   summary: Schema.NonEmptyString,
-  findings: Schema.Array(GeminiFinding),
+  findings: Schema.Array(ReviewFinding),
 });
 
-export type GeminiReview = typeof GeminiReview.Type;
+export type Review = typeof Review.Type;
+
+/** @deprecated Use ReviewFinding. */
+export const GeminiFinding = ReviewFinding;
+
+/** @deprecated Use ReviewFinding. */
+export type GeminiFinding = ReviewFinding;
+
+/** @deprecated Use Review. */
+export const GeminiReview = Review;
+
+/** @deprecated Use Review. */
+export type GeminiReview = Review;
 
 const severityRank: Record<FindingSeverity, number> = {
   critical: 3,
@@ -50,9 +62,9 @@ const severityRank: Record<FindingSeverity, number> = {
  * threshold only controls what gets persisted and posted.
  */
 export const filterReviewBySeverity = (
-  review: GeminiReview,
+  review: Review,
   threshold: FindingSeverity,
-): GeminiReview => ({
+): Review => ({
   ...review,
   findings: review.findings.filter(
     (finding) => severityRank[finding.severity] >= severityRank[threshold],
@@ -61,7 +73,7 @@ export const filterReviewBySeverity = (
 
 /**
  * The response schema sent to Gemini's `generationConfig.responseSchema` so
- * structured output decodes directly into {@link GeminiReview}. Kept in sync
+ * structured output decodes directly into {@link Review}. Kept in sync
  * with the Effect schemas above by the golden test in
  * `apps/api/test/gemini-reviewer.test.ts`.
  */
@@ -118,7 +130,7 @@ const findingProperties = {
  * The same review shape as standard JSON Schema, for OpenAI's strict
  * structured outputs and Anthropic's tool input schema. Strict mode needs
  * every property required and no extra properties, and rejects keywords
- * such as minLength, so {@link GeminiReview}'s refinements are applied
+ * such as minLength, so {@link Review}'s refinements are applied
  * after decoding instead.
  */
 export const reviewJsonSchema = {

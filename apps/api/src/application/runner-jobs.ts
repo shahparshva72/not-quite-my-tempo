@@ -15,7 +15,7 @@ import {
   DEFAULT_MODELS,
   MODEL_CATALOG,
   filterReviewBySeverity,
-  GeminiReview,
+  Review,
   reviewJsonSchema,
 } from "@not-quite-my-tempo/reviewer";
 import type { ReviewResult } from "@not-quite-my-tempo/reviewer";
@@ -100,7 +100,7 @@ const RunnerUsage = Schema.Struct({
 export const RunnerResult = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("completed"),
-    review: GeminiReview,
+    review: Review,
     model: Schema.String,
     usage: RunnerUsage,
   }),
@@ -466,7 +466,7 @@ export const runnerResultOf = (report: RunnerReport): RunnerResult => {
   }
 
   return Option.match(
-    Schema.decodeUnknownOption(GeminiReview)(report.structuredOutput),
+    Schema.decodeUnknownOption(Review)(report.structuredOutput),
     {
       onNone: () =>
         failed(
