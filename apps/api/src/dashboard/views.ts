@@ -23,10 +23,12 @@ import type { PlanPrice } from "../billing/polar-client.js";
 import {
   DEFAULT_MODELS,
   DEFAULT_PLAN_MODEL,
-  ENABLED_VENDORS,
   isPlanModel,
+  keyProviderForVendor,
   LARGE_REVIEW_MULTIPLIER,
   MODEL_CATALOG,
+  PROVIDER_DEFINITIONS,
+  REVIEW_KEY_CHOICES,
   vendorOf,
 } from "@not-quite-my-tempo/reviewer";
 import type {
@@ -762,21 +764,10 @@ const settingsNotice = (notice: SettingsNotice | null) =>
         </p>`;
 
 const providerName = (provider: ReviewProvider): string =>
-  Match.value(provider).pipe(
-    Match.when("gemini_api", () => "Gemini API"),
-    Match.when("vertex_express", () => "Vertex AI"),
-    Match.when("openai", () => "OpenAI"),
-    Match.when("anthropic", () => "Anthropic"),
-    Match.exhaustive,
-  );
+  PROVIDER_DEFINITIONS[provider].label;
 
 const vendorName = (vendor: ModelVendor): string =>
-  Match.value(vendor).pipe(
-    Match.when("google", () => "Gemini"),
-    Match.when("openai", () => "OpenAI"),
-    Match.when("anthropic", () => "Anthropic"),
-    Match.exhaustive,
-  );
+  keyProviderForVendor(vendor)?.ui.vendorLabel ?? vendor;
 
 const keyProvider = (workspace: Workspace): ReviewProvider =>
   workspace.geminiKeyProvider ?? "gemini_api";
@@ -1093,8 +1084,8 @@ const providerChoice = (workspace: Workspace) => {
 
   return html`<fieldset class="provider-choice">
     <legend>Provider</legend>
-    ${(["openai", "anthropic", "google"] as const).flatMap((vendor) =>
-      ENABLED_VENDORS.has(vendor)
+    ${REVIEW_KEY_CHOICES.flatMap(({ enablement, ui, vendor }) =>
+      enablement.byok
         ? [
             html`<label
               ><input
@@ -1103,7 +1094,7 @@ const providerChoice = (workspace: Workspace) => {
                 value="${vendor}"
                 ${vendor === current ? "checked" : ""}
               />
-              ${vendorName(vendor)}</label
+              ${ui.vendorLabel}</label
             >`,
           ]
         : [],
@@ -1228,11 +1219,10 @@ export const settingsPage = (
                         aria-describedby="api-key-help"
                       />
                       <p id="api-key-help" class="fine">
-                        A Gemini API key from Google AI Studio, or a Vertex AI
-                        API key. Fletcher checks it with the provider before
-                        saving, stores it encrypted, and only ever shows its
-                        last 4 characters. The provider bills reviews that use
-                        it to your account.
+                        ${PROVIDER_DEFINITIONS.gemini_api.ui.keyHelp} Fletcher
+                        checks it with the provider before saving, stores it
+                        encrypted, and only ever shows its last 4 characters.
+                        The provider bills reviews that use it to your account.
                       </p>
                       <button class="btn" type="submit">
                         ${hasKey ? "Replace key" : "Save key"}

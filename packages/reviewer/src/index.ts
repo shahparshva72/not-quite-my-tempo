@@ -69,15 +69,19 @@ export { detectVertexProject } from "./vertex-project.js";
 
 export type { VertexProjectConfig } from "./vertex-project.js";
 
+export { DEFAULT_GEMINI_MODEL, Reviewer, ReviewerLive } from "./reviewer.js";
+
 export {
   ANTHROPIC_API_BASE_URL,
-  DEFAULT_GEMINI_MODEL,
   GEMINI_API_BASE_URL,
+  keyProviderForVendor,
   OPENAI_API_BASE_URL,
-  Reviewer,
-  ReviewerLive,
+  PROVIDER_DEFINITIONS,
+  REVIEW_KEY_CHOICES,
   VERTEX_API_BASE_URL,
-} from "./reviewer.js";
+} from "./providers.js";
+
+export type { ProtocolId, ProviderDefinition } from "./providers.js";
 
 export type {
   ReviewerConfig,

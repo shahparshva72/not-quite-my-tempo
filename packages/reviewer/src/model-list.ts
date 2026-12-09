@@ -1,14 +1,12 @@
-import { Data, Effect, Match, Option, Schema } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
 
-import { isSupportedGeneration, MODEL_CATALOG, vendorOf } from "./catalog.js";
+import { isSupportedGeneration, MODEL_CATALOG } from "./catalog.js";
 import type { ReviewProvider } from "./catalog.js";
 import {
-  ANTHROPIC_API_BASE_URL,
-  GEMINI_API_BASE_URL,
-  OPENAI_API_BASE_URL,
-} from "./reviewer.js";
-
-const ANTHROPIC_VERSION = "2023-06-01";
+  ANTHROPIC_VERSION,
+  PROVIDER_DEFINITIONS,
+  providerAuthHeaders,
+} from "./providers.js";
 
 /** The provider didn't answer the model list, so nothing can be decided. */
 export class ModelListUnavailableError extends Data.TaggedError(
@@ -53,33 +51,9 @@ const sortModels = (ids: readonly string[]) =>
       catalogOrder(left) - catalogOrder(right) || left.localeCompare(right),
   );
 
-const listRequest = (
-  provider: ReviewProvider,
-  apiKey: string,
-  baseUrl: string | undefined,
-) =>
-  Match.value(provider).pipe(
-    Match.when("openai", () => ({
-      url: `${baseUrl ?? OPENAI_API_BASE_URL}/v1/models`,
-      headers: { authorization: `Bearer ${apiKey}` },
-    })),
-    Match.when("anthropic", () => ({
-      url: `${baseUrl ?? ANTHROPIC_API_BASE_URL}/v1/models?limit=1000`,
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-    })),
-    Match.orElse(() => ({
-      url: `${baseUrl ?? GEMINI_API_BASE_URL}/v1beta/models?pageSize=1000`,
-      headers: { "x-goog-api-key": apiKey },
-    })),
-  );
-
-const modelIds = (provider: ReviewProvider, body: string) =>
-  Match.value(provider).pipe(
-    Match.when("gemini_api", () =>
-      Schema.decodeUnknownEffect(Schema.fromJsonString(GeminiModelList))(
+const modelIds = (kind: "gemini" | "standard", body: string) =>
+  kind === "gemini"
+    ? Schema.decodeUnknownEffect(Schema.fromJsonString(GeminiModelList))(
         body,
       ).pipe(
         Effect.map((list) =>
@@ -90,14 +64,10 @@ const modelIds = (provider: ReviewProvider, body: string) =>
               : [model.name.replace(/^models\//, "")],
           ),
         ),
-      ),
-    ),
-    Match.orElse(() =>
-      Schema.decodeUnknownEffect(Schema.fromJsonString(IdList))(body).pipe(
+      )
+    : Schema.decodeUnknownEffect(Schema.fromJsonString(IdList))(body).pipe(
         Effect.map((list) => list.data.map((model) => model.id)),
-      ),
-    ),
-  );
+      );
 
 /**
  * The supported models a key can use, from the provider's free model list
@@ -112,31 +82,41 @@ export const listReviewModels = (
   Option.Option<readonly string[]>,
   ModelListUnavailableError
 > => {
-  const vendor = vendorOf(provider);
+  const unavailable = (status: number | null) =>
+    new ModelListUnavailableError({ provider, status });
 
-  if (provider === "vertex_express") {
+  if (!Object.hasOwn(PROVIDER_DEFINITIONS, provider)) {
+    return Effect.fail(unavailable(null));
+  }
+
+  const definition = PROVIDER_DEFINITIONS[provider];
+  const { discovery, vendor } = definition;
+
+  if (discovery.kind === "catalog") {
     return Effect.succeed(
       Option.some(
         MODEL_CATALOG.flatMap((model) =>
-          model.vendor === "google" ? [model.id] : [],
+          model.vendor === vendor ? [model.id] : [],
         ),
       ),
     );
   }
 
-  const request = listRequest(provider, apiKey, config.baseUrl);
+  const url = `${config.baseUrl ?? definition.baseUrl}${discovery.path}`;
+  const headers = providerAuthHeaders(definition.auth, apiKey);
+
+  if (definition.protocol === "anthropic-messages") {
+    headers["anthropic-version"] = ANTHROPIC_VERSION;
+  }
 
   const fetchImpl =
     config.fetchImpl ??
     ((input: RequestInfo | URL, init?: RequestInit) =>
       globalThis.fetch(input, init));
 
-  const unavailable = (status: number | null) =>
-    new ModelListUnavailableError({ provider, status });
-
   return Effect.gen(function* () {
     const response = yield* Effect.tryPromise({
-      try: () => fetchImpl(request.url, { headers: request.headers }),
+      try: () => fetchImpl(url, { headers }),
       catch: () => unavailable(null),
     }).pipe(
       Effect.timeoutOrElse({
@@ -158,7 +138,7 @@ export const listReviewModels = (
       catch: () => unavailable(response.status),
     });
 
-    const ids = yield* modelIds(provider, body).pipe(
+    const ids = yield* modelIds(discovery.kind, body).pipe(
       Effect.mapError(() => unavailable(response.status)),
     );
 

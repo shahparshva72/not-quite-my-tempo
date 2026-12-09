@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 
-import { VERTEX_API_BASE_URL } from "./reviewer.js";
+import { PROVIDER_DEFINITIONS, providerAuthHeaders } from "./providers.js";
 
 export interface VertexProjectConfig {
   readonly baseUrl?: string;
@@ -33,12 +33,15 @@ export const detectVertexProject = (
   return Effect.tryPromise({
     try: async () => {
       const response = await fetchImpl(
-        `${config.baseUrl ?? VERTEX_API_BASE_URL}/v1/publishers/google/models/${PROBE_MODEL}:countTokens`,
+        `${config.baseUrl ?? PROVIDER_DEFINITIONS.vertex_express.baseUrl}/v1/publishers/google/models/${PROBE_MODEL}:countTokens`,
         {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            "x-goog-api-key": apiKey,
+            ...providerAuthHeaders(
+              PROVIDER_DEFINITIONS.vertex_express.auth,
+              apiKey,
+            ),
           },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: "ok" }] }],

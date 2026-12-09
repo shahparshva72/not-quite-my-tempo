@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Match, Option } from "effect";
+import { Context, Data, Effect, Layer, Option } from "effect";
 import {
   ReviewRunRepository,
   WorkspaceRepository,
@@ -6,15 +6,16 @@ import {
 import type { Workspace } from "@not-quite-my-tempo/db";
 import {
   checkGeminiKey,
-  ENABLED_VENDORS,
   findCatalogModel,
   isPlanModel,
+  keyProviderForVendor,
   listReviewModels,
   vendorOf,
 } from "@not-quite-my-tempo/reviewer";
 import type {
   ModelListUnavailableError,
   ModelVendor,
+  ProviderDefinition,
   ReviewProvider,
 } from "@not-quite-my-tempo/reviewer";
 
@@ -90,16 +91,22 @@ export class ReviewKeyChecker extends Context.Service<
 export const ReviewKeyCheckerLive = Layer.succeed(
   ReviewKeyChecker,
   ReviewKeyChecker.of({
-    check: (vendor, apiKey) =>
-      Match.value(vendor).pipe(
-        Match.when("google", () => checkGeminiKey(apiKey)),
-        Match.orElse((other) =>
-          listReviewModels(other, apiKey).pipe(
-            Effect.map(Option.map((): ReviewProvider => other)),
-          ),
-        ),
-        Effect.mapError(() => new ReviewKeyCheckUnavailableError()),
-      ),
+    check: (vendor, apiKey) => {
+      const definition = keyProviderForVendor(vendor);
+
+      if (definition === undefined) {
+        return Effect.succeed(Option.none());
+      }
+
+      const unavailable = () => new ReviewKeyCheckUnavailableError();
+
+      return definition.validation.credential === "google-probe"
+        ? checkGeminiKey(apiKey).pipe(Effect.mapError(unavailable))
+        : listReviewModels(definition.id, apiKey).pipe(
+            Effect.map(Option.map(() => definition.id)),
+            Effect.mapError(unavailable),
+          );
+    },
     listModels: (provider, apiKey) => listReviewModels(provider, apiKey),
   }),
 );
@@ -150,17 +157,11 @@ export const workspaceSettings = (access: SessionAccess, workspaceId: number) =>
 // Only catches paste mistakes (whitespace, quotes, a whole "NAME=value"
 // line) before any network call; the provider decides whether the key is
 // valid. Google keys come in more than one format.
-const KEY_PATTERNS: Readonly<Record<ModelVendor, RegExp>> = {
-  google: /^[A-Za-z0-9._~+/-]{20,512}$/,
-  openai: /^sk-[A-Za-z0-9_-]{20,512}$/,
-  anthropic: /^sk-ant-[A-Za-z0-9_-]{20,512}$/,
-};
-
-const keyFormatProblem = (vendor: ModelVendor, apiKey: string) =>
-  // An Anthropic key pasted under OpenAI: both start with "sk-".
-  vendor === "openai" && apiKey.startsWith("sk-ant-")
+const keyFormatProblem = (auth: ProviderDefinition["auth"], apiKey: string) =>
+  auth.conflictingKeyPrefix !== undefined &&
+  apiKey.startsWith(auth.conflictingKeyPrefix)
     ? Option.some<InvalidReviewKeyError["reason"]>("wrong_provider")
-    : KEY_PATTERNS[vendor].test(apiKey)
+    : auth.keyPattern.test(apiKey)
       ? Option.none()
       : Option.some<InvalidReviewKeyError["reason"]>("format");
 
@@ -183,13 +184,15 @@ export const saveReviewKey = (
       "manage_settings",
     );
 
-    if (!ENABLED_VENDORS.has(vendor)) {
+    const definition = keyProviderForVendor(vendor);
+
+    if (definition?.enablement.byok !== true) {
       return yield* new InvalidReviewKeyError({ reason: "provider_disabled" });
     }
 
     const apiKey = rawKey.trim();
 
-    const problem = keyFormatProblem(vendor, apiKey);
+    const problem = keyFormatProblem(definition.auth, apiKey);
 
     if (Option.isSome(problem)) {
       return yield* new InvalidReviewKeyError({ reason: problem.value });

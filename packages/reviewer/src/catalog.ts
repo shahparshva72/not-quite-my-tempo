@@ -1,39 +1,24 @@
-import { Match } from "effect";
+import { PROVIDER_DEFINITIONS } from "./providers.js";
+import type { ModelVendor, ReviewProvider } from "./providers.js";
 
-/**
- * Which API a review key works with. Gemini keys come in two flavours
- * (Google AI Studio and Vertex AI express mode) that share a request body;
- * OpenAI and Anthropic keys each have their own API.
- */
-export type ReviewProvider =
-  | "gemini_api"
-  | "vertex_express"
-  | "openai"
-  | "anthropic";
-
-/** The two Google APIs a Gemini key can work with. */
-export type GeminiProvider = Extract<
+export type {
+  GeminiProvider,
+  ModelVendor,
   ReviewProvider,
-  "gemini_api" | "vertex_express"
->;
-
-/** The company whose models a provider serves. */
-export type ModelVendor = "google" | "openai" | "anthropic";
+} from "./providers.js";
 
 export const vendorOf = (provider: ReviewProvider): ModelVendor =>
-  Match.value(provider).pipe(
-    Match.when("openai", (): ModelVendor => "openai"),
-    Match.when("anthropic", (): ModelVendor => "anthropic"),
-    Match.orElse((): ModelVendor => "google"),
-  );
+  PROVIDER_DEFINITIONS[provider].vendor;
 
 /**
- * Vendors Fletcher offers today, for own keys and the paid plan. The OpenAI
+ * Vendors Fletcher offers today on the paid plan. The OpenAI
  * and Anthropic adapters stay off until each has passed a real review.
  */
-export const ENABLED_VENDORS: ReadonlySet<ModelVendor> = new Set<ModelVendor>([
-  "google",
-]);
+export const ENABLED_VENDORS: ReadonlySet<ModelVendor> = new Set(
+  Object.values(PROVIDER_DEFINITIONS)
+    .filter((definition) => definition.enablement.platform)
+    .map((definition) => definition.vendor),
+);
 
 /**
  * Credit tiers on the paid plan. "excluded" models are too expensive and

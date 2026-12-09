@@ -14,6 +14,7 @@ import type {
   RepositoryReviewTone,
 } from "@not-quite-my-tempo/db";
 import { makeServiceInfo } from "@not-quite-my-tempo/core";
+import { REVIEW_KEY_CHOICES } from "@not-quite-my-tempo/reviewer";
 import type { Context } from "hono";
 
 import {
@@ -1116,7 +1117,9 @@ app.post("/workspaces/:id/members/:userId/role", (c) =>
 );
 
 const ReviewKeyForm = Schema.Struct({
-  vendor: Schema.Literals(["google", "openai", "anthropic"]),
+  vendor: Schema.Literals(
+    REVIEW_KEY_CHOICES.map((provider) => provider.vendor),
+  ),
   api_key: Schema.String,
 });
 
