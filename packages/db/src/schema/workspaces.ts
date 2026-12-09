@@ -14,6 +14,7 @@ export const reviewKeyProviders = [
   "openai",
   "anthropic",
   "openrouter",
+  "openai_compatible",
 ] as const;
 
 export const workspaces = sqliteTable("workspaces", {

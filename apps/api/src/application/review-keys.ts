@@ -398,6 +398,7 @@ export interface ResolvedReviewKey {
   readonly apiKey: string;
   readonly provider: ReviewProvider;
   readonly model: string;
+  readonly baseUrl?: string;
   /** The project behind a Vertex AI express key, when detected. */
   readonly vertexProject?: string;
 }
@@ -434,6 +435,7 @@ export const resolveReviewKey = (
   platform: PlatformKeys,
   platformGeminiModel: string | undefined,
   encryptionKey: string | undefined,
+  allowCustom = false,
 ): Effect.Effect<
   ResolvedReviewKey,
   GeminiKeyUnreadableError | PlatformKeyMissingError | DatabaseError,
@@ -469,7 +471,7 @@ export const resolveReviewKey = (
       Option.match(workspace, {
         onNone: () => Effect.fail(new GeminiKeyUnreadableError()),
         onSome: (found) =>
-          decryptWorkspaceKey(found, encryptionKey).pipe(
+          decryptWorkspaceKey(found, encryptionKey, allowCustom).pipe(
             Effect.map((key): ResolvedReviewKey => ({
               ...key,
               model:

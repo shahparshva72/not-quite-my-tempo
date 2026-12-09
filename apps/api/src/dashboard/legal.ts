@@ -182,6 +182,13 @@ export const privacyPage = (login: string | null) =>
         policies before reviewing private code.
       </p>
       <p>
+        Where custom endpoints are enabled, workspace admins can choose a public
+        HTTPS endpoint to receive review prompts, including pull request and
+        relevant repository content. The endpoint operator's data and billing
+        policies apply. A synthetic review checks the connection before it
+        receives repository data.
+      </p>
+      <p>
         For a repository that reviews on its own runner, Anthropic's Claude
         models generate the review, called by Claude Code under your own Claude
         account. That content goes from the GitHub Actions runner to Anthropic,
@@ -204,6 +211,10 @@ export const privacyPage = (login: string | null) =>
         <li>
           <strong>OpenRouter and its inference providers</strong>: reviews when
           a workspace uses its own OpenRouter key.
+        </li>
+        <li>
+          <strong>Your custom endpoint operator</strong>: reviews when a
+          workspace chooses a custom model endpoint.
         </li>
         <li><strong>Cloudflare</strong>: hosting, database, and network.</li>
         <li>
@@ -333,8 +344,11 @@ export const termsPage = (login: string | null) =>
         If your workspace uses its own Gemini, Vertex AI, or OpenRouter key, the
         provider bills you for that usage and its terms apply. OpenRouter may
         route review data to an inference provider under that provider's terms.
-        You're responsible for keeping the key valid and within its limits.
-        Reviews on your own key never use the paid plan's credits.
+        If you choose a custom model endpoint, you're responsible for choosing
+        its operator and authorizing it to receive pull request and relevant
+        repository content. Its terms and any usage charges apply. You're
+        responsible for keeping the key valid and within its limits. Reviews on
+        your own key never use the paid plan's credits.
       </p>
       <p>
         If a repository reviews on its own runner, the review runs on your

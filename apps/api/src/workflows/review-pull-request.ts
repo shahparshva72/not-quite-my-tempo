@@ -63,6 +63,7 @@ import { GitHubPullRequestClientLive } from "../github/pull-request-client.js";
 import { logError, logInfo } from "../logging.js";
 
 type WorkflowEnv = {
+  readonly ENABLE_CUSTOM_REVIEW_ENDPOINTS?: string;
   readonly DB: D1Database;
   readonly GITHUB_APP_ID: string;
   readonly GITHUB_APP_PRIVATE_KEY: string;
@@ -329,12 +330,15 @@ export class ReviewPullRequestWorkflow extends WorkflowEntrypoint<
 
       // The repository's own GitHub Actions reviews on its owner's Claude
       // subscription (runner-jobs.ts); no key, credits, or trial involved.
-      const reviewOnRunner = (pullRequest: ReviewablePullRequest) =>
+      const reviewOnRunner = (
+        pullRequest: ReviewablePullRequest,
+        runner: Parameters<typeof issueRunnerJob>[3],
+      ) =>
         Effect.gen(function* () {
           const { jobId } = yield* runStep(
             step,
             "issue runner job",
-            issueRunnerJob(reviewRunId, event.instanceId, request).pipe(
+            issueRunnerJob(reviewRunId, event.instanceId, request, runner).pipe(
               Effect.provide(databaseLayer),
             ),
           );
@@ -460,8 +464,8 @@ export class ReviewPullRequestWorkflow extends WorkflowEntrypoint<
           ),
         );
 
-        if (reviewRunner === "claude_actions") {
-          return yield* reviewOnRunner(pullRequest);
+        if (reviewRunner !== "fletcher") {
+          return yield* reviewOnRunner(pullRequest, reviewRunner);
         }
 
         const keyChoice = yield* runStep(
@@ -561,6 +565,7 @@ export class ReviewPullRequestWorkflow extends WorkflowEntrypoint<
             platformKeys,
             env.GEMINI_MODEL,
             env.TOKEN_ENCRYPTION_KEY,
+            env.ENABLE_CUSTOM_REVIEW_ENDPOINTS === "true",
           ).pipe(
             Effect.provide(databaseLayer),
             Effect.flatMap((key) => withVertexProject(key)),

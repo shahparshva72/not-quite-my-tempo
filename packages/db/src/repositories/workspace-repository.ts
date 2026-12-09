@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { Effect, Option, Context, Layer } from "effect";
 
 import { databaseEffect } from "../errors.js";
@@ -33,6 +33,7 @@ export interface SavedReviewKey extends ReviewKeyChange {
   readonly ciphertext: string;
   readonly last4: string;
   readonly provider: ReviewKeyProvider;
+  readonly endpoint: string | undefined;
   /** The own-key model to keep; null resets it to the provider default. */
   readonly model: string | null;
 }
@@ -43,6 +44,7 @@ export interface ModelChoice {
   readonly actorUserId: number;
   readonly previousModel: string | null;
   readonly model: string | null;
+  readonly mirrorLegacy?: boolean;
 }
 
 interface PlanModelChoice extends ModelChoice {
@@ -118,12 +120,15 @@ const make = Effect.gen(function* () {
       databaseEffect("workspaces.save_review_key", () => {
         const now = new Date();
         const id = `legacy:${saved.workspaceId}`;
+        const custom = saved.endpoint !== undefined;
 
         const credential = {
           providerId: saved.provider,
           ciphertext: saved.ciphertext,
           last4: saved.last4,
-          encryptionContextVersion: 1,
+          connectionMetadata:
+            saved.endpoint === undefined ? null : { baseUrl: saved.endpoint },
+          encryptionContextVersion: custom ? 2 : 1,
           updatedBy: saved.actorUserId,
           updatedAt: now,
         };
@@ -134,6 +139,25 @@ const make = Effect.gen(function* () {
         };
 
         return client.batch([
+          client
+            .update(workspaces)
+            .set({
+              geminiKeyCiphertext: custom ? null : saved.ciphertext,
+              geminiKeyLast4: custom ? null : saved.last4,
+              geminiKeyProvider: custom ? null : saved.provider,
+              geminiKeyUpdatedAt: custom ? null : now,
+              geminiKeyUpdatedBy: custom ? null : saved.actorUserId,
+              reviewModel: custom ? null : saved.model,
+              updatedAt: now,
+            })
+            .where(
+              custom
+                ? and(
+                    eq(workspaces.id, saved.workspaceId),
+                    isNotNull(workspaces.geminiKeyCiphertext),
+                  )
+                : eq(workspaces.id, saved.workspaceId),
+            ),
           client
             .insert(workspaceReviewCredentials)
             .values({
@@ -154,18 +178,6 @@ const make = Effect.gen(function* () {
               target: workspaceReviewSelections.workspaceId,
               set: selection,
             }),
-          client
-            .update(workspaces)
-            .set({
-              geminiKeyCiphertext: saved.ciphertext,
-              geminiKeyLast4: saved.last4,
-              geminiKeyProvider: saved.provider,
-              geminiKeyUpdatedAt: now,
-              geminiKeyUpdatedBy: saved.actorUserId,
-              reviewModel: saved.model,
-              updatedAt: now,
-            })
-            .where(eq(workspaces.id, saved.workspaceId)),
           client.insert(auditEvents).values({
             workspaceId: saved.workspaceId,
             actorUserId: saved.actorUserId,
@@ -425,7 +437,11 @@ const make = Effect.gen(function* () {
           client
             .update(workspaces)
             .set({ reviewModel: choice.model, updatedAt: new Date() })
-            .where(eq(workspaces.id, choice.workspaceId)),
+            .where(
+              choice.mirrorLegacy === false
+                ? sql`0`
+                : eq(workspaces.id, choice.workspaceId),
+            ),
           client.insert(auditEvents).values({
             workspaceId: choice.workspaceId,
             actorUserId: choice.actorUserId,

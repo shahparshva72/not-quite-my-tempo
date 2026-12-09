@@ -452,6 +452,8 @@ section.band { padding: clamp(3rem, 7vw, 5rem) 0; border-top: 1px solid var(--st
 .provider-choice legend { font-weight: 700; font-size: 0.93rem; padding: 0; margin-bottom: 0.4rem; }
 .provider-choice label { display: inline-flex; gap: 0.4rem; align-items: center; font-weight: 400; }
 .provider-choice input { accent-color: var(--brass); }
+.custom-endpoint-fields { display: none; gap: 0.5rem; }
+.key-form:has(#custom-review-provider:checked) .custom-endpoint-fields { display: grid; }
 .key-form .btn { justify-self: start; margin-top: 0.5rem; }
 .key-form p { margin: 0; }
 .key-chip {

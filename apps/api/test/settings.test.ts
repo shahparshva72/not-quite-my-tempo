@@ -3,7 +3,10 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import app from "../src/index";
-import { reviewKeyContext } from "../src/application/workspace-settings";
+import {
+  customReviewKeyContext,
+  reviewKeyContext,
+} from "../src/application/workspace-settings";
 import { decryptToken } from "../src/auth/token-cipher";
 import {
   sessionCookie,
@@ -613,5 +616,109 @@ describe("workspace settings: providers and models", () => {
         "SELECT plan_provider_id FROM workspaces WHERE id = 1",
       ).first(),
     ).toEqual({ plan_provider_id: null });
+  });
+});
+
+describe("workspace settings: custom compatible endpoint", () => {
+  beforeEach(resetAndSeedRepository);
+  afterEach(() => vi.restoreAllMocks());
+
+  const url = "https://example.com/workspaces/1/settings";
+
+  it("hides and rejects the custom provider by default without calling it", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const cookie = await sessionCookie([3001], "admin");
+
+    const page = await (
+      await request("/workspaces/1/settings", { headers: { cookie } })
+    ).text();
+
+    expect(page).not.toContain('value="openai_compatible"');
+    expect(page).not.toContain('name="base_url"');
+    expect(
+      (await saveKey(cookie, "test-custom-key", "openai_compatible")).status,
+    ).toBe(422);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("probes with synthetic data and binds the key to the normalized endpoint", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                verdict: "good_job",
+                summary: "Synthetic review.",
+                findings: [],
+              }),
+            },
+          },
+        ],
+      }),
+    );
+
+    const cookie = await sessionCookie([3001], "admin");
+    const enabled = { ...testEnv, ENABLE_CUSTOM_REVIEW_ENDPOINTS: "true" };
+    const apiKey = "test-custom-key";
+
+    const page = await (
+      await app.request(url, { headers: { cookie } }, enabled)
+    ).text();
+
+    expect(page).toContain('value="openai_compatible"');
+    expect(page).toContain('name="base_url"');
+
+    const response = await app.request(
+      `${url}/review-key`,
+      {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: "https://example.com",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          vendor: "openai_compatible",
+          api_key: apiKey,
+          base_url: "https://LLM.Example.com:443/v1/",
+          custom_model: "vendor/model:1",
+        }).toString(),
+      },
+      enabled,
+    );
+
+    expect(response.status).toBe(303);
+    expect(fetch).toHaveBeenCalledWith(
+      "https://llm.example.com/v1/chat/completions",
+      expect.objectContaining({
+        redirect: "manual",
+        body: expect.stringContaining("example/model-check"),
+      }),
+    );
+
+    const saved = await env.DB.prepare(
+      "SELECT provider_id, ciphertext, connection_metadata, encryption_context_version FROM workspace_review_credentials WHERE workspace_id = 1",
+    ).first<{ ciphertext: string }>();
+
+    expect(saved).toMatchObject({
+      provider_id: "openai_compatible",
+      encryption_context_version: 2,
+      connection_metadata: '{"baseUrl":"https://llm.example.com/v1"}',
+    });
+    expect((await workspaceKey())?.gemini_key_ciphertext).toBeNull();
+
+    const decryptAt = (endpoint: string) =>
+      Effect.runPromise(
+        decryptToken(
+          TEST_TOKEN_ENCRYPTION_KEY,
+          saved?.ciphertext ?? "",
+          customReviewKeyContext(1, endpoint),
+        ),
+      );
+
+    expect(await decryptAt("https://llm.example.com/v1")).toBe(apiKey);
+    await expect(decryptAt("https://other.example.com/v1")).rejects.toThrow();
   });
 });

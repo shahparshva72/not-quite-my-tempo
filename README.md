@@ -84,8 +84,18 @@ an OpenRouter key. Use Gemini 3.5+ or an OpenRouter model that supports
 structured outputs. OpenRouter reviews are billed to your OpenRouter account,
 not to your Fletcher plan. Pull request content is sent to OpenRouter and the
 inference provider it routes to. Native OpenAI and Anthropic keys are not yet
-enabled.
-For a Vertex AI platform key, set `GEMINI_API_PROVIDER=vertex_express`.
+enabled. For a Vertex AI platform key, set
+`GEMINI_API_PROVIDER=vertex_express`.
+
+Set `ENABLE_CUSTOM_REVIEW_ENDPOINTS=true` to enable workspace custom
+OpenAI-compatible Chat Completions. The endpoint must use public HTTPS on port
+443, accept bearer authentication, and support strict JSON Schema responses.
+Redirects and URL credentials are not allowed. Fletcher's Workers use public
+network egress; don't enable this feature if outbound fetch can access a
+private network. Validation sends a synthetic review; real reviews send pull
+request and relevant repository content to the endpoint, which bills usage.
+Custom keys are not mirrored to the legacy key columns; enable only after
+earlier Workers are no longer rollback targets.
 
 Each workspace gets 5 free reviews on the platform `GEMINI_API_KEY`; after
 that, reviews use the key an admin saves at `/workspaces/:id/settings`

@@ -18,6 +18,9 @@ export type IssueRunnerJobInput = Pick<
   | "pullRequestNumber"
   | "headSha"
   | "request"
+  | "runnerId"
+  | "protocolVersion"
+  | "modelId"
   | "expiresAt"
 >;
 

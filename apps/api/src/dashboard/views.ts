@@ -707,6 +707,7 @@ export type SettingsNotice =
   | "model_saved"
   | "subscribed"
   | "invalid_format"
+  | "invalid_endpoint"
   | "wrong_provider"
   | "provider_disabled"
   | "rejected"
@@ -727,6 +728,8 @@ const noticeMessages = {
   model_saved: "Model saved. The next review uses it.",
   invalid_format:
     "That doesn't look like a key for the provider you chose. Paste only the key, with no spaces or quotes.",
+  invalid_endpoint:
+    "Enter a public HTTPS API base URL on the default port and a model ID.",
   wrong_provider:
     "That's an Anthropic key. Choose Anthropic as the provider, then save it again.",
   provider_disabled: "Only Gemini and OpenRouter keys are supported for now.",
@@ -1058,8 +1061,11 @@ const ownKeyModelForm = (
             spellcheck="false"
           />
           <p class="fine">
-            The model list couldn't be loaded, so type a model ID, or leave it
-            empty for ${fallback}.
+            ${
+              definition.validation.model === "probe"
+                ? "Enter the model ID used by your endpoint. Saving sends a synthetic review that may use tokens."
+                : `The model list couldn't be loaded, so type a model ID, or leave it empty for ${fallback}.`
+            }
             ${
               definition.validation.model === "discovery-with-probe-fallback"
                 ? "Saving a model while the list is unavailable sends a sample request (no repository data) and may use tokens on your key."
@@ -1087,21 +1093,25 @@ const ownKeyModelForm = (
   </form>`;
 };
 
-const providerChoice = (workspace: Workspace) => {
+const providerChoice = (workspace: Workspace, allowCustom: boolean) => {
   const credential = workspace.reviewCredential;
 
   const current =
-    credential === null ? "google" : vendorOf(credential.providerId);
+    credential === null ||
+    (credential.providerId === "openai_compatible" && !allowCustom)
+      ? "google"
+      : vendorOf(credential.providerId);
 
   return html`<fieldset class="provider-choice">
     <legend>Provider</legend>
     ${REVIEW_KEY_CHOICES.flatMap(({ enablement, ui, vendor }) =>
-      enablement.byok
+      enablement.byok && (vendor !== "openai_compatible" || allowCustom)
         ? [
             html`<label
               ><input
                 type="radio"
                 name="vendor"
+                id="${vendor === "openai_compatible" ? "custom-review-provider" : `review-provider-${vendor}`}"
                 value="${vendor}"
                 ${vendor === current ? "checked" : ""}
               />
@@ -1173,6 +1183,7 @@ export const settingsPage = (
     readonly creditAllowance: number;
     readonly planVendors: ReadonlySet<ModelVendor>;
     readonly ownKeyModels: Option.Option<readonly string[]>;
+    readonly allowCustom: boolean;
   },
   notice: SettingsNotice | null,
   now: Date,
@@ -1217,7 +1228,34 @@ export const settingsPage = (
                       method="post"
                       action="/workspaces/${workspace.id}/settings/review-key"
                     >
-                      ${providerChoice(workspace)}
+                      ${providerChoice(workspace, data.allowCustom)}
+                      ${
+                        data.allowCustom
+                          ? html`<div class="custom-endpoint-fields">
+                              <label for="custom-base-url">API base URL</label>
+                              <input
+                                id="custom-base-url"
+                                name="base_url"
+                                type="url"
+                                autocomplete="off"
+                                placeholder="https://llm.example.com/v1"
+                              />
+                              <label for="custom-model"
+                                >Model ID at this endpoint</label
+                              >
+                              <input
+                                id="custom-model"
+                                name="custom_model"
+                                autocomplete="off"
+                              />
+                              <p class="fine">
+                                ${PROVIDER_DEFINITIONS.openai_compatible.ui.keyHelp}
+                                Saving sends a synthetic review that may use
+                                tokens but contains no repository data.
+                              </p>
+                            </div>`
+                          : ""
+                      }
                       <label for="api-key"
                         >${hasKey ? "New API key" : "API key"}</label
                       >
@@ -1232,7 +1270,8 @@ export const settingsPage = (
                       />
                       <p id="api-key-help" class="fine">
                         ${REVIEW_KEY_CHOICES.filter(
-                          ({ enablement }) => enablement.byok,
+                          ({ enablement, vendor }) =>
+                            enablement.byok && vendor !== "openai_compatible",
                         )
                           .map(({ ui }) => ui.keyHelp)
                           .join(" ")}
@@ -1245,7 +1284,17 @@ export const settingsPage = (
                         ${hasKey ? "Replace key" : "Save key"}
                       </button>
                     </form>
-                    ${credential === null ? "" : ownKeyModelForm(workspace.id, credential, data.ownKeyModels)}`
+                    ${
+                      credential === null ||
+                      (credential.providerId === "openai_compatible" &&
+                        !data.allowCustom)
+                        ? ""
+                        : ownKeyModelForm(
+                            workspace.id,
+                            credential,
+                            data.ownKeyModels,
+                          )
+                    }`
                 : html`<p class="quiet" style="margin: 1rem 0 0">
                     Only admins and owners can change the key or model.
                   </p>`

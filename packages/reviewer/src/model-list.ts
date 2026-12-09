@@ -122,6 +122,10 @@ export const listReviewModels = (
   const definition = PROVIDER_DEFINITIONS[provider];
   const { discovery, vendor } = definition;
 
+  if (vendor === "openai_compatible") {
+    return Effect.succeed(Option.none());
+  }
+
   if (discovery.kind === "catalog") {
     return Effect.succeed(
       Option.some(
