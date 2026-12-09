@@ -15,8 +15,11 @@ import {
 } from "./authentication";
 import { resetAndSeedRepository } from "./database";
 
-const testEnv = {
-  ...env,
+const testBindings: typeof env & { ENABLE_CUSTOM_REVIEW_ENDPOINTS?: string } =
+  env;
+
+const { ENABLE_CUSTOM_REVIEW_ENDPOINTS: _localCustomEndpoints, ...testEnv } = {
+  ...testBindings,
   SESSION_SECRET: TEST_SESSION_SECRET,
   TOKEN_ENCRYPTION_KEY: TEST_TOKEN_ENCRYPTION_KEY,
 };
@@ -414,6 +417,44 @@ describe("workspace settings: providers and models", () => {
     expect(page).not.toContain('value="anthropic"');
   });
 
+  it.each([401, 403, 302])(
+    "classifies HTTP %i from the OpenRouter key endpoint without following redirects",
+    async (status) => {
+      const cookie = await sessionCookie([3001], "admin");
+      const apiKey = "sk-or-v1-fake-openrouter-key-1234";
+
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input, init) => {
+          if (init?.redirect !== "manual") {
+            return Promise.reject(
+              new TypeError("workerd requires manual redirect handling"),
+            );
+          }
+
+          expect(String(input)).toBe("https://openrouter.ai/api/v1/key");
+          expect(new Headers(init.headers).get("authorization")).toBe(
+            `Bearer ${apiKey}`,
+          );
+
+          return Promise.resolve(
+            new Response(null, {
+              status,
+              headers: { location: "https://example.com/" },
+            }),
+          );
+        });
+
+      const response = await saveKey(cookie, apiKey, "openrouter");
+
+      expect(response.status).toBe(status === 302 ? 503 : 422);
+      expect(await response.text()).toContain(
+        status === 302 ? "nothing was saved" : "The provider rejected that key",
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("validates OpenRouter keys and only offers structured-output models", async () => {
     const cookie = await sessionCookie([3001], "admin");
     const model = "openai/gpt-4.1-mini:variant";
@@ -467,6 +508,10 @@ describe("workspace settings: providers and models", () => {
     ).text();
 
     expect(page).toContain('value="openrouter"');
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://openrouter.ai/api/v1/models",
+      expect.objectContaining({ redirect: "manual" }),
+    );
     expect(page).toContain(
       "An OpenRouter API key for models that support structured outputs.",
     );

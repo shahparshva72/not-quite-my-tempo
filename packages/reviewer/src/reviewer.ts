@@ -629,10 +629,9 @@ const requestReview = (config: ReviewerConfig, input: ReviewInput) =>
           method: "POST",
           headers: request.headers,
           body: request.body,
-          redirect: custom
-            ? "manual"
-            : provider.protocol === "openai-chat-compatible"
-              ? "error"
+          redirect:
+            provider.protocol === "openai-chat-compatible"
+              ? "manual"
               : "follow",
           signal,
         }),
