@@ -152,6 +152,7 @@ interface RecordedRequest {
   readonly url: string;
   readonly headers: Headers;
   readonly body: unknown;
+  readonly redirect: RequestRedirect | undefined;
 }
 
 // Answers every provider call locally, recording what was sent.
@@ -167,6 +168,7 @@ const fakeFetch = (
       url: String(url),
       headers: new Headers(init?.headers),
       body: JSON.parse(String(init?.body)),
+      redirect: init?.redirect,
     });
 
     return answer(calls);
@@ -198,7 +200,7 @@ const runReview = ({ fetch, ...overrides }: ReviewRun) =>
   );
 
 describe("review provider registry", () => {
-  it("registers the native protocols without enabling new vendors", () => {
+  it("registers OpenRouter for BYOK without enabling it on the paid plan", () => {
     expect(
       Object.fromEntries(
         Object.values(PROVIDER_DEFINITIONS).map(({ id, protocol }) => [
@@ -211,12 +213,13 @@ describe("review provider registry", () => {
       vertex_express: "gemini",
       openai: "openai-responses",
       anthropic: "anthropic-messages",
+      openrouter: "openai-chat-compatible",
     });
     expect(
       REVIEW_KEY_CHOICES.filter(({ enablement }) => enablement.byok).map(
         ({ vendor }) => vendor,
       ),
-    ).toEqual(["google"]);
+    ).toEqual(["google", "openrouter"]);
     expect([...ENABLED_VENDORS]).toEqual(["google"]);
   });
 
@@ -237,6 +240,112 @@ describe("review provider registry", () => {
     });
     expect(fetch.calls()).toBe(0);
   });
+});
+
+describe("Reviewer on OpenRouter", () => {
+  const model = "openai/gpt-4.1-mini";
+
+  const chatResponse = (
+    message: { content: string | null; refusal?: string },
+    finish_reason = "stop",
+  ) =>
+    Response.json({
+      choices: [{ message, finish_reason }],
+      usage: {
+        prompt_tokens: 1400,
+        completion_tokens: 200,
+        total_tokens: 1600,
+        prompt_tokens_details: { cached_tokens: 1000 },
+      },
+    });
+
+  it("requests strict Chat Completions output, with no reasoning option", async () => {
+    const requests: RecordedRequest[] = [];
+
+    const result = await Effect.runPromise(
+      runReview({
+        provider: "openrouter",
+        model,
+        fetch: fakeFetch(
+          () => chatResponse({ content: JSON.stringify(reviewJson) }),
+          requests,
+        ),
+      }),
+    );
+
+    expect(requests[0]?.url).toBe(
+      "https://openrouter.ai/api/v1/chat/completions",
+    );
+    expect(requests[0]?.redirect).toBe("manual");
+    expect(requests[0]?.headers.get("authorization")).toBe(
+      "Bearer test-api-key",
+    );
+    expect(requests[0]?.body).toMatchObject({
+      model,
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: "fletcher_review", strict: true },
+      },
+      provider: { require_parameters: true },
+    });
+    expect(requests[0]?.body).not.toHaveProperty("reasoning_effort");
+    expect(result).toEqual({
+      provider: "openrouter",
+      model,
+      review: reviewJson,
+      usage: {
+        inputTokens: 1400,
+        outputTokens: 200,
+        totalTokens: 1600,
+        cachedInputTokens: 1000,
+      },
+    });
+  });
+
+  it.each([
+    ["invalid review", { content: "{}" }, "stop"],
+    ["refusal", { content: null, refusal: "Refused" }, "stop"],
+    ["token limit", { content: JSON.stringify(reviewJson) }, "length"],
+  ] as const)("fails on %s", async (_, message, finishReason) => {
+    const error = await Effect.runPromise(
+      Effect.flip(
+        runReview({
+          provider: "openrouter",
+          model,
+          fetch: fakeFetch(() => chatResponse(message, finishReason)),
+        }),
+      ),
+    );
+
+    expect(error._tag).toBe("ReviewOutputInvalidError");
+  });
+
+  it.each([
+    [401, "key_rejected"],
+    [402, "quota_exceeded"],
+    [429, "rate_limited"],
+  ])(
+    "classifies HTTP %d without exposing the upstream error body",
+    async (status, reason) => {
+      const error = await Effect.runPromise(
+        Effect.flip(
+          runReview({
+            provider: "openrouter",
+            model,
+            maxRetries: 0,
+            fetch: fakeFetch(() => new Response("upstream body", { status })),
+          }),
+        ),
+      );
+
+      expect(error._tag).toBe("ReviewProviderError");
+      expect(error).toMatchObject({
+        reason,
+        status,
+        detail: `OpenRouter HTTP ${status}`,
+      });
+    },
+  );
 });
 
 describe("Reviewer on the Gemini API", () => {

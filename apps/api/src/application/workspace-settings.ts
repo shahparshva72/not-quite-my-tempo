@@ -6,16 +6,21 @@ import {
 import type { Workspace } from "@not-quite-my-tempo/db";
 import {
   checkGeminiKey,
+  checkReviewKeyEndpoint,
   findCatalogModel,
   isPlanModel,
   keyProviderForVendor,
   listReviewModels,
+  PROVIDER_DEFINITIONS,
+  Reviewer,
+  ReviewerLive,
   vendorOf,
 } from "@not-quite-my-tempo/reviewer";
 import type {
   ModelListUnavailableError,
   ModelVendor,
   ProviderDefinition,
+  ReviewKeyVendor,
   ReviewProvider,
 } from "@not-quite-my-tempo/reviewer";
 
@@ -67,7 +72,7 @@ export class ModelNotAllowedError extends Data.TaggedError(
 export interface ReviewKeyCheckerService {
   /** The API that accepts the key, or None when the provider rejects it. */
   readonly check: (
-    vendor: ModelVendor,
+    vendor: ReviewKeyVendor,
     apiKey: string,
   ) => Effect.Effect<
     Option.Option<ReviewProvider>,
@@ -100,12 +105,24 @@ export const ReviewKeyCheckerLive = Layer.succeed(
 
       const unavailable = () => new ReviewKeyCheckUnavailableError();
 
-      return definition.validation.credential === "google-probe"
-        ? checkGeminiKey(apiKey).pipe(Effect.mapError(unavailable))
-        : listReviewModels(definition.id, apiKey).pipe(
-            Effect.map(Option.map(() => definition.id)),
-            Effect.mapError(unavailable),
-          );
+      const { credential } = definition.validation;
+
+      if (credential === "google-probe") {
+        return checkGeminiKey(apiKey).pipe(Effect.mapError(unavailable));
+      }
+
+      if (credential === "list-models") {
+        return listReviewModels(definition.id, apiKey).pipe(
+          Effect.map(Option.map(() => definition.id)),
+          Effect.mapError(unavailable),
+        );
+      }
+
+      return checkReviewKeyEndpoint(
+        definition.id,
+        credential.path,
+        apiKey,
+      ).pipe(Effect.mapError(unavailable));
     },
     listModels: (provider, apiKey) => listReviewModels(provider, apiKey),
   }),
@@ -173,7 +190,7 @@ const keyFormatProblem = (auth: ProviderDefinition["auth"], apiKey: string) =>
 export const saveReviewKey = (
   access: SessionAccess,
   workspaceId: number,
-  vendor: ModelVendor,
+  vendor: ReviewKeyVendor,
   rawKey: string,
   encryptionKey: string | undefined,
 ) =>
@@ -306,6 +323,30 @@ export const ownKeyModelOptions = (
 // Model IDs end up in Gemini's URL path; anything else is a paste mistake.
 const MODEL_ID = /^[A-Za-z0-9._-]{1,100}$/;
 
+const probeReviewModel = (
+  key: { apiKey: string; provider: ReviewProvider },
+  model: string,
+) =>
+  Reviewer.use((reviewer) =>
+    reviewer.review({
+      repository: "example/model-check",
+      pullRequestNumber: 1,
+      title: "Update a sample greeting",
+      body: "",
+      diff: "diff --git a/hello.txt b/hello.txt\n--- a/hello.txt\n+++ b/hello.txt\n@@ -1 +1 @@\n-Hello.\n+Hello!",
+      priorReview: null,
+      context: null,
+      intensity: "studio_band",
+      tone: "standard",
+    }),
+  ).pipe(
+    Effect.provide(
+      ReviewerLive({ ...key, model, maxRetries: 0, timeoutMillis: 20_000 }),
+    ),
+    Effect.as(Option.some([model])),
+    Effect.orElseSucceed(() => Option.none<readonly string[]>()),
+  );
+
 /**
  * Sets the model own-key reviews use. An empty choice means the provider's
  * default; otherwise the model must be one the key can use right now.
@@ -326,7 +367,11 @@ export const saveReviewModel = (
     const model = rawModel.trim();
 
     if (model !== "") {
-      if (!MODEL_ID.test(model)) {
+      const provider = viewer.workspace.geminiKeyProvider ?? "gemini_api";
+
+      const { validation }: ProviderDefinition = PROVIDER_DEFINITIONS[provider];
+
+      if (!(validation.modelPattern ?? MODEL_ID).test(model)) {
         return yield* new ModelNotAllowedError({ model });
       }
 
@@ -336,7 +381,13 @@ export const saveReviewModel = (
 
       const models = yield* checker
         .listModels(key.provider, key.apiKey)
-        .pipe(Effect.mapError(() => new ReviewKeyCheckUnavailableError()));
+        .pipe(
+          Effect.catchTag("ModelListUnavailableError", () =>
+            validation.model === "discovery-with-probe-fallback"
+              ? probeReviewModel(key, model)
+              : Effect.fail(new ReviewKeyCheckUnavailableError()),
+          ),
+        );
 
       if (Option.isNone(models) || !models.value.includes(model)) {
         return yield* new ModelNotAllowedError({ model });

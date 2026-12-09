@@ -95,8 +95,9 @@ export const docsPage = (login: string | null) =>
         </li>
         <li>
           Open a pull request. Each workspace gets 5 free reviews on Fletcher's
-          key. After that, an admin adds a Gemini key in the workspace settings
-          or subscribes to the paid plan (see <a href="/#pricing">pricing</a>).
+          key. After that, an admin adds a Gemini or OpenRouter key in the
+          workspace settings or subscribes to the paid plan (see
+          <a href="/#pricing">pricing</a>).
         </li>
       </ol>
       <p>

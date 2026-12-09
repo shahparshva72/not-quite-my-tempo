@@ -23,6 +23,7 @@ import type { PlanPrice } from "../billing/polar-client.js";
 import {
   DEFAULT_MODELS,
   DEFAULT_PLAN_MODEL,
+  defaultReviewModel,
   isPlanModel,
   keyProviderForVendor,
   LARGE_REVIEW_MULTIPLIER,
@@ -34,6 +35,7 @@ import {
 import type {
   ModelTier,
   ModelVendor,
+  ProviderDefinition,
   ReviewProvider,
 } from "@not-quite-my-tempo/reviewer";
 
@@ -174,7 +176,7 @@ const hostedPlanCard = (offer: PaidPlanOffer) => {
 const pricingLede = (offer: PaidPlanOffer) => {
   const trial =
     "Every workspace gets 5 reviews on Fletcher's key. After that, add a " +
-    "Gemini key and your provider bills its usage to you";
+    "Gemini or OpenRouter key and your provider bills its usage to you";
 
   if (!offer.billingEnabled) {
     return `${trial}.`;
@@ -220,7 +222,7 @@ export const landingPage = (offer: PaidPlanOffer) =>
           ${signInConsent}
           <ul class="checks">
             ${check("Your first 5 reviews are on us")}
-            ${check("Free with your own Gemini key")}
+            ${check("Free with your own Gemini or OpenRouter key")}
           </ul>
         </div>
         ${sampleReview}
@@ -299,8 +301,8 @@ export const landingPage = (offer: PaidPlanOffer) =>
             </div>
             <p class="price">$0 <small>per workspace</small></p>
             <p>
-              Unlimited reviews on your own Gemini key, with any current model
-              it can use.
+              Unlimited reviews on your own Gemini or OpenRouter key, with
+              models it can use.
             </p>
             <ul class="checks">
               ${check("5 free reviews on Fletcher's key to start")}
@@ -725,7 +727,7 @@ const noticeMessages = {
     "That doesn't look like a key for the provider you chose. Paste only the key, with no spaces or quotes.",
   wrong_provider:
     "That's an Anthropic key. Choose Anthropic as the provider, then save it again.",
-  provider_disabled: "Only Gemini keys are supported for now.",
+  provider_disabled: "Only Gemini and OpenRouter keys are supported for now.",
   rejected:
     "The provider rejected that key. Check that it's active and allowed to use its API.",
   unavailable:
@@ -773,7 +775,7 @@ const keyProvider = (workspace: Workspace): ReviewProvider =>
   workspace.geminiKeyProvider ?? "gemini_api";
 
 const ownKeyModel = (workspace: Workspace) =>
-  workspace.reviewModel ?? DEFAULT_MODELS[vendorOf(keyProvider(workspace))];
+  workspace.reviewModel ?? defaultReviewModel(keyProvider(workspace));
 
 const keySummary = (workspace: Workspace, trial: TrialStatus, now: Date) => {
   if (workspace.geminiKeyLast4 !== null) {
@@ -947,12 +949,12 @@ const planSummary = (workspace: Workspace, offer: PaidPlanOffer, now: Date) => {
 
   if (!offer.billingEnabled) {
     return html`<p>
-      Free: after the free trial, reviews use this workspace's own Gemini key.
+      Free: after the free trial, reviews use this workspace's own review key.
     </p>`;
   }
 
   return html`<p>
-    Free: after the free trial, reviews use this workspace's own Gemini key.
+    Free: after the free trial, reviews use this workspace's own review key.
     ${planName(offer)}${Option.match(offer.price, {
       onNone: () => "",
       onSome: (price) => ` (${formatPrice(price)} per workspace)`,
@@ -1033,7 +1035,9 @@ const ownKeyModelForm = (
   models: Option.Option<readonly string[]>,
 ) => {
   const current = workspace.reviewModel ?? "";
-  const fallback = DEFAULT_MODELS[vendorOf(keyProvider(workspace))];
+  const provider = keyProvider(workspace);
+  const fallback = defaultReviewModel(provider);
+  const definition: ProviderDefinition = PROVIDER_DEFINITIONS[provider];
 
   return html`<form
     class="key-form"
@@ -1054,6 +1058,11 @@ const ownKeyModelForm = (
           <p class="fine">
             The model list couldn't be loaded, so type a model ID, or leave it
             empty for ${fallback}.
+            ${
+              definition.validation.model === "discovery-with-probe-fallback"
+                ? "Saving a model while the list is unavailable sends a sample request (no repository data) and may use tokens on your key."
+                : ""
+            }
           </p>`,
       onSome: (ids) =>
         html`<select id="review-model" name="model">
@@ -1219,10 +1228,15 @@ export const settingsPage = (
                         aria-describedby="api-key-help"
                       />
                       <p id="api-key-help" class="fine">
-                        ${PROVIDER_DEFINITIONS.gemini_api.ui.keyHelp} Fletcher
-                        checks it with the provider before saving, stores it
-                        encrypted, and only ever shows its last 4 characters.
-                        The provider bills reviews that use it to your account.
+                        ${REVIEW_KEY_CHOICES.filter(
+                          ({ enablement }) => enablement.byok,
+                        )
+                          .map(({ ui }) => ui.keyHelp)
+                          .join(" ")}
+                        Fletcher checks it with the provider before saving,
+                        stores it encrypted, and only ever shows its last 4
+                        characters. The provider bills reviews that use it to
+                        your account.
                       </p>
                       <button class="btn" type="submit">
                         ${hasKey ? "Replace key" : "Save key"}

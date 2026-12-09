@@ -29,6 +29,15 @@ const IdList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
 
+const OpenRouterList = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      supported_parameters: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+});
+
 const GeminiModelList = Schema.Struct({
   models: Schema.Array(
     Schema.Struct({
@@ -51,23 +60,44 @@ const sortModels = (ids: readonly string[]) =>
       catalogOrder(left) - catalogOrder(right) || left.localeCompare(right),
   );
 
-const modelIds = (kind: "gemini" | "standard", body: string) =>
-  kind === "gemini"
-    ? Schema.decodeUnknownEffect(Schema.fromJsonString(GeminiModelList))(
-        body,
-      ).pipe(
-        Effect.map((list) =>
-          list.models.flatMap((model) =>
-            model.supportedGenerationMethods?.includes("generateContent") ===
-            false
-              ? []
-              : [model.name.replace(/^models\//, "")],
-          ),
+const modelIds = (kind: "gemini" | "standard" | "openrouter", body: string) => {
+  if (kind === "gemini") {
+    return Schema.decodeUnknownEffect(Schema.fromJsonString(GeminiModelList))(
+      body,
+    ).pipe(
+      Effect.map((list) =>
+        list.models.flatMap((model) =>
+          model.supportedGenerationMethods?.includes("generateContent") ===
+          false
+            ? []
+            : [model.name.replace(/^models\//, "")],
         ),
-      )
-    : Schema.decodeUnknownEffect(Schema.fromJsonString(IdList))(body).pipe(
-        Effect.map((list) => list.data.map((model) => model.id)),
-      );
+      ),
+    );
+  }
+
+  if (kind === "openrouter") {
+    return Schema.decodeUnknownEffect(Schema.fromJsonString(OpenRouterList))(
+      body,
+    ).pipe(
+      Effect.map((list) =>
+        list.data.flatMap((model) =>
+          model.supported_parameters?.some(
+            (parameter) =>
+              parameter === "structured_outputs" ||
+              parameter === "response_format",
+          )
+            ? [model.id]
+            : [],
+        ),
+      ),
+    );
+  }
+
+  return Schema.decodeUnknownEffect(Schema.fromJsonString(IdList))(body).pipe(
+    Effect.map((list) => list.data.map((model) => model.id)),
+  );
+};
 
 /**
  * The supported models a key can use, from the provider's free model list
@@ -116,7 +146,13 @@ export const listReviewModels = (
 
   return Effect.gen(function* () {
     const response = yield* Effect.tryPromise({
-      try: () => fetchImpl(url, { headers }),
+      try: (signal) =>
+        fetchImpl(
+          url,
+          discovery.kind === "openrouter"
+            ? { headers, redirect: "manual", signal }
+            : { headers },
+        ),
       catch: () => unavailable(null),
     }).pipe(
       Effect.timeoutOrElse({
@@ -144,10 +180,14 @@ export const listReviewModels = (
 
     return Option.some(
       sortModels(
-        ids.filter(
-          (id) =>
-            isSupportedGeneration(vendor, id) && !NOT_A_CHAT_MODEL.test(id),
-        ),
+        vendor === "openrouter"
+          ? ids.filter((id) =>
+              PROVIDER_DEFINITIONS.openrouter.validation.modelPattern.test(id),
+            )
+          : ids.filter(
+              (id) =>
+                isSupportedGeneration(vendor, id) && !NOT_A_CHAT_MODEL.test(id),
+            ),
       ),
     );
   });

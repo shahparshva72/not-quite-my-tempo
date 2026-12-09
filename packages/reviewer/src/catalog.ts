@@ -1,5 +1,9 @@
 import { PROVIDER_DEFINITIONS } from "./providers.js";
-import type { ModelVendor, ReviewProvider } from "./providers.js";
+import type {
+  ModelVendor,
+  ReviewKeyVendor,
+  ReviewProvider,
+} from "./providers.js";
 
 export type {
   GeminiProvider,
@@ -7,7 +11,7 @@ export type {
   ReviewProvider,
 } from "./providers.js";
 
-export const vendorOf = (provider: ReviewProvider): ModelVendor =>
+export const vendorOf = (provider: ReviewProvider): ReviewKeyVendor =>
   PROVIDER_DEFINITIONS[provider].vendor;
 
 /**
@@ -15,9 +19,9 @@ export const vendorOf = (provider: ReviewProvider): ModelVendor =>
  * and Anthropic adapters stay off until each has passed a real review.
  */
 export const ENABLED_VENDORS: ReadonlySet<ModelVendor> = new Set(
-  Object.values(PROVIDER_DEFINITIONS)
-    .filter((definition) => definition.enablement.platform)
-    .map((definition) => definition.vendor),
+  Object.values(PROVIDER_DEFINITIONS).flatMap(({ enablement, vendor }) =>
+    enablement.platform && vendor !== "openrouter" ? [vendor] : [],
+  ),
 );
 
 /**
@@ -231,6 +235,14 @@ export const DEFAULT_MODELS: Readonly<Record<ModelVendor, string>> = {
   google: "gemini-3.8-flash",
   openai: "gpt-6.1-sol",
   anthropic: "claude-sonnet-5-5",
+};
+
+export const defaultReviewModel = (provider: ReviewProvider): string => {
+  const definition = PROVIDER_DEFINITIONS[provider];
+
+  return "defaultModel" in definition
+    ? definition.defaultModel
+    : DEFAULT_MODELS[definition.vendor];
 };
 
 export const DEFAULT_PLAN_MODEL = DEFAULT_PLAN_CATALOG_MODEL.id;

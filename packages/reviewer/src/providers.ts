@@ -10,12 +10,18 @@ export const ANTHROPIC_VERSION = "2023-06-01";
 
 export type ModelVendor = "google" | "openai" | "anthropic";
 
-export type ProtocolId = "gemini" | "openai-responses" | "anthropic-messages";
+export type ReviewKeyVendor = ModelVendor | "openrouter";
+
+export type ProtocolId =
+  | "gemini"
+  | "openai-responses"
+  | "openai-chat-compatible"
+  | "anthropic-messages";
 
 export interface ProviderDefinition {
   readonly id: string;
   readonly label: string;
-  readonly vendor: ModelVendor;
+  readonly vendor: ReviewKeyVendor;
   readonly protocol: ProtocolId;
   readonly baseUrl: string;
   readonly auth: {
@@ -27,16 +33,26 @@ export interface ProviderDefinition {
   );
   readonly discovery:
     | { readonly kind: "catalog" }
-    | { readonly kind: "gemini" | "standard"; readonly path: string };
+    | {
+        readonly kind: "gemini" | "standard" | "openrouter";
+        readonly path: string;
+      };
   readonly validation: {
-    readonly credential: "google-probe" | "list-models";
-    readonly model: "discovery";
+    readonly credential:
+      | "google-probe"
+      | "list-models"
+      | { readonly path: string };
+    readonly model: "discovery" | "discovery-with-probe-fallback";
+    readonly modelPattern?: RegExp;
   };
   readonly capabilities: {
     readonly structuredOutput: "schema";
     readonly reasoning: boolean;
     readonly reportsCachedTokens: boolean;
+    readonly requireParameters?: boolean;
   };
+  readonly defaultModel?: string;
+  readonly pricing?: "unknown";
   readonly enablement: { readonly byok: boolean; readonly platform: boolean };
   readonly ui: {
     readonly keyChoice: boolean;
@@ -124,6 +140,35 @@ export const PROVIDER_DEFINITIONS = {
     discovery: { kind: "gemini", path: "/v1beta/models?pageSize=1000" },
     ui: { keyChoice: true, vendorLabel: "Gemini", keyHelp: googleKeyHelp },
   },
+  openrouter: {
+    id: "openrouter",
+    label: "OpenRouter",
+    vendor: "openrouter",
+    protocol: "openai-chat-compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    auth: { kind: "bearer", keyPattern: /^sk-or-[A-Za-z0-9_-]{20,512}$/ },
+    discovery: { kind: "openrouter", path: "/models" },
+    validation: {
+      credential: { path: "/key" },
+      model: "discovery-with-probe-fallback",
+      modelPattern: /^[A-Za-z0-9._:/-]{1,200}$/,
+    },
+    capabilities: {
+      structuredOutput: "schema",
+      reasoning: false,
+      reportsCachedTokens: true,
+      requireParameters: true,
+    },
+    defaultModel: "openai/gpt-4.1-mini",
+    pricing: "unknown",
+    enablement: { byok: true, platform: false },
+    ui: {
+      keyChoice: true,
+      vendorLabel: "OpenRouter",
+      keyHelp:
+        "An OpenRouter API key for models that support structured outputs.",
+    },
+  },
   vertex_express: {
     ...googleKey,
     id: "vertex_express",
@@ -145,7 +190,7 @@ export const REVIEW_KEY_CHOICES = Object.values(PROVIDER_DEFINITIONS).filter(
   (definition) => definition.ui.keyChoice,
 );
 
-export const keyProviderForVendor = (vendor: ModelVendor) =>
+export const keyProviderForVendor = (vendor: ReviewKeyVendor) =>
   REVIEW_KEY_CHOICES.find((definition) => definition.vendor === vendor);
 
 export const providerAuthHeaders = (

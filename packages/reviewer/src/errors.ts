@@ -60,6 +60,10 @@ export const failureReasonFor = (
     return "key_rejected";
   }
 
+  if (provider === "openrouter" && status === 402) {
+    return "quota_exceeded";
+  }
+
   if (status === 403) {
     // OpenAI answers 403 when a key may not use a model (e.g. an
     // unverified organization); the key itself works.
@@ -109,7 +113,10 @@ export const providerErrorFor = (
     provider,
     reason: failureReasonFor(provider, status, body),
     status,
-    detail: truncateDetail(body),
+    detail:
+      provider === "openrouter"
+        ? `OpenRouter HTTP ${status}`
+        : truncateDetail(body),
   });
 
 /** Worth another attempt: rate limits, outages, network failures, timeouts. */

@@ -79,12 +79,12 @@ For self-service onboarding, also set in the App's settings:
   organization owners from members and to remove access when someone leaves
   the organization.
 
-Workspaces can bring a Gemini key (a Gemini Developer API key from Google AI
-Studio, or a Vertex AI API key in express mode) and pick any current model it
-can use (Gemini 3.5+). Keys are checked against the provider's model list when
-saved. OpenAI and Anthropic adapters exist but are off until verified against
-the real APIs; `ENABLED_VENDORS` in `packages/reviewer/src/catalog.ts` turns
-them on.
+Workspaces can bring a Gemini key (Google AI Studio or Vertex AI Express) or
+an OpenRouter key. Use Gemini 3.5+ or an OpenRouter model that supports
+structured outputs. OpenRouter reviews are billed to your OpenRouter account,
+not to your Fletcher plan. Pull request content is sent to OpenRouter and the
+inference provider it routes to. Native OpenAI and Anthropic keys are not yet
+enabled.
 For a Vertex AI platform key, set `GEMINI_API_PROVIDER=vertex_express`.
 
 Each workspace gets 5 free reviews on the platform `GEMINI_API_KEY`; after

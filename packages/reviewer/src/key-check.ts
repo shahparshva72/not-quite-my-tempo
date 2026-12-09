@@ -1,6 +1,6 @@
 import { Data, Effect, Option } from "effect";
 
-import type { GeminiProvider } from "./catalog.js";
+import type { GeminiProvider, ReviewProvider } from "./catalog.js";
 import { PROVIDER_DEFINITIONS, providerAuthHeaders } from "./providers.js";
 import { DEFAULT_GEMINI_MODEL } from "./reviewer.js";
 
@@ -28,6 +28,45 @@ const answerFor = (status: number): Answer =>
     : [400, 401, 403, 404].includes(status)
       ? "rejected"
       : "unavailable";
+
+export class ReviewKeyEndpointError extends Data.TaggedError(
+  "ReviewKeyEndpointError",
+)<{ readonly provider: ReviewProvider }> {}
+
+export const checkReviewKeyEndpoint = (
+  provider: ReviewProvider,
+  path: string,
+  apiKey: string,
+) =>
+  Effect.gen(function* () {
+    const definition = PROVIDER_DEFINITIONS[provider];
+    const unavailable = () => new ReviewKeyEndpointError({ provider });
+
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        globalThis.fetch(`${definition.baseUrl}${path}`, {
+          headers: providerAuthHeaders(definition.auth, apiKey),
+          redirect: "manual",
+          signal,
+        }),
+      catch: unavailable,
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.fail(unavailable()),
+      }),
+    );
+
+    if (response.ok) {
+      return Option.some(provider);
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      return Option.none();
+    }
+
+    return yield* unavailable();
+  });
 
 /**
  * Which Google API accepts a key, using only free calls: the Gemini

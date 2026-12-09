@@ -343,7 +343,7 @@ describe("workspace settings: providers and models", () => {
       "SELECT gemini_key_provider, gemini_key_last4, review_model, plan_model FROM workspaces WHERE id = 1",
     ).first();
 
-  it("refuses OpenAI and Anthropic keys while only Gemini is enabled", async () => {
+  it("refuses native OpenAI and Anthropic keys", async () => {
     const calls = providerAnswers();
     const cookie = await sessionCookie([3001], "admin");
 
@@ -355,7 +355,7 @@ describe("workspace settings: providers and models", () => {
 
       expect(response.status).toBe(422);
       expect(await response.text()).toContain(
-        "Only Gemini keys are supported for now.",
+        "Only Gemini and OpenRouter keys are supported for now.",
       );
     }
 
@@ -368,6 +368,175 @@ describe("workspace settings: providers and models", () => {
 
     expect(page).not.toContain('value="openai"');
     expect(page).not.toContain('value="anthropic"');
+  });
+
+  it.each([401, 403, 302])(
+    "classifies HTTP %i from the OpenRouter key endpoint without following redirects",
+    async (status) => {
+      const cookie = await sessionCookie([3001], "admin");
+      const apiKey = "sk-or-v1-fake-openrouter-key-1234";
+
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input, init) => {
+          if (init?.redirect !== "manual") {
+            return Promise.reject(
+              new TypeError("workerd requires manual redirect handling"),
+            );
+          }
+
+          expect(String(input)).toBe("https://openrouter.ai/api/v1/key");
+          expect(new Headers(init.headers).get("authorization")).toBe(
+            `Bearer ${apiKey}`,
+          );
+
+          return Promise.resolve(
+            new Response(null, {
+              status,
+              headers: { location: "https://example.com/" },
+            }),
+          );
+        });
+
+      const response = await saveKey(cookie, apiKey, "openrouter");
+
+      expect(response.status).toBe(status === 302 ? 503 : 422);
+      expect(await response.text()).toContain(
+        status === 302 ? "nothing was saved" : "The provider rejected that key",
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("validates OpenRouter keys and only offers structured-output models", async () => {
+    const cookie = await sessionCookie([3001], "admin");
+    const model = "openai/gpt-4.1-mini:variant";
+    const apiKey = "sk-or-v1-fake-openrouter-key-1234";
+
+    await env.DB.prepare(
+      "UPDATE workspaces SET gemini_key_provider = 'gemini_api', review_model = 'gemini-3.7-flash' WHERE id = 1",
+    ).run();
+
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((input) =>
+      Promise.resolve(
+        String(input).endsWith("/key")
+          ? Response.json({ data: {} })
+          : Response.json({
+              data: [
+                {
+                  id: model,
+                  supported_parameters: [
+                    "structured_outputs",
+                    "response_format",
+                  ],
+                },
+                {
+                  id: "openai/response-format",
+                  supported_parameters: ["response_format"],
+                },
+                {
+                  id: "openai/no-strict",
+                  supported_parameters: ["temperature"],
+                },
+              ],
+            }),
+      ),
+    );
+
+    expect((await saveKey(cookie, apiKey, "openrouter")).status).toBe(303);
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://openrouter.ai/api/v1/key",
+      expect.objectContaining({
+        headers: { authorization: `Bearer ${apiKey}` },
+      }),
+    );
+    expect(await storedProvider()).toMatchObject({
+      gemini_key_provider: "openrouter",
+      gemini_key_last4: "1234",
+      review_model: null,
+    });
+
+    const page = await (
+      await request("/workspaces/1/settings", { headers: { cookie } })
+    ).text();
+
+    expect(page).toContain('value="openrouter"');
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://openrouter.ai/api/v1/models",
+      expect.objectContaining({ redirect: "manual" }),
+    );
+    expect(page).toContain(
+      "An OpenRouter API key for models that support structured outputs.",
+    );
+    expect(page).toContain(`<option value="${model}"`);
+    expect(page).toContain('<option value="openai/response-format"');
+    expect(page).not.toContain('value="openai/no-strict"');
+    expect(page).not.toContain(apiKey);
+
+    const pick = (model: string) =>
+      post(
+        "/workspaces/1/settings/review-model",
+        cookie,
+        new URLSearchParams({ model }).toString(),
+      );
+
+    expect((await pick(model)).status).toBe(303);
+    expect((await pick("openai/no-strict")).status).toBe(422);
+    expect((await storedProvider())?.["review_model"]).toBe(model);
+  });
+
+  it("probes a manually entered OpenRouter model when discovery is unavailable", async () => {
+    const cookie = await sessionCookie([3001], "admin");
+
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input) => {
+        const url = String(input);
+
+        if (url.endsWith("/key")) {
+          return Promise.resolve(Response.json({ data: {} }));
+        }
+
+        if (url.endsWith("/models")) {
+          return Promise.resolve(new Response(null, { status: 503 }));
+        }
+
+        return Promise.resolve(
+          Response.json({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    verdict: "good_job",
+                    summary: "Looks good.",
+                    findings: [],
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      });
+
+    await saveKey(cookie, "sk-or-v1-fake-openrouter-key-1234", "openrouter");
+
+    const model = "openai/gpt-4.1-mini";
+
+    const response = await post(
+      "/workspaces/1/settings/review-model",
+      cookie,
+      new URLSearchParams({ model }).toString(),
+    );
+
+    expect(response.status).toBe(303);
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://openrouter.ai/api/v1/chat/completions",
+      expect.objectContaining({
+        body: expect.stringContaining("example/model-check"),
+      }),
+    );
+    expect((await storedProvider())?.["review_model"]).toBe(model);
   });
 
   it("lets admins pick a model their key can use, and nothing else", async () => {

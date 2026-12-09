@@ -13,6 +13,7 @@ export const reviewKeyProviders = [
   "vertex_express",
   "openai",
   "anthropic",
+  "openrouter",
 ] as const;
 
 export const workspaces = sqliteTable("workspaces", {

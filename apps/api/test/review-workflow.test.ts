@@ -140,6 +140,35 @@ describe("review workflow program", () => {
     });
   });
 
+  it("leaves OpenRouter cost unknown even when a native model ID matches", async () => {
+    const updatedRun = await Effect.runPromise(
+      Effect.gen(function* () {
+        const reviewRuns = yield* ReviewRunRepository;
+
+        const run = yield* reviewRuns.create({
+          repositoryId: 1,
+          pullRequestNumber: 42,
+          headSha: "openrouter-cost",
+          trigger: "opened",
+        });
+
+        yield* persistReviewFindings(run.id, {
+          ...reviewResult,
+          provider: "openrouter",
+        });
+
+        return yield* reviewRuns.findById(run.id);
+      }).pipe(Effect.provide(makeLiveLayer(env.DB))),
+    );
+
+    expect(Option.getOrNull(updatedRun)).toMatchObject({
+      model: "gemini-3.8-flash",
+      provider: "openrouter",
+      costUsdMicros: null,
+      creditsX100: null,
+    });
+  });
+
   it("persists an empty review without touching the findings table", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
