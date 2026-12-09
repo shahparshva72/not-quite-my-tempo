@@ -10,9 +10,18 @@ import { pullRequests } from "../schema/pull-requests.js";
 import { repositories } from "../schema/repositories.js";
 import { reviewRunRetries } from "../schema/review-run-retries.js";
 import { reviewRuns } from "../schema/review-runs.js";
+import {
+  workspaceReviewCredentials,
+  workspaceReviewSelections,
+} from "../schema/workspace-review-credentials.js";
 import { reviewKeyProviders, workspaces } from "../schema/workspaces.js";
 import { Database } from "../services/database.js";
-import type { Workspace } from "./membership-repository.js";
+import {
+  withActiveReviewCredential,
+  workspaceCredentialJoin,
+  workspaceReviewSelectionFields,
+  workspaceSelectionJoin,
+} from "./workspace-review-selection.js";
 
 export interface ReviewKeyChange {
   readonly workspaceId: number;
@@ -34,6 +43,10 @@ export interface ModelChoice {
   readonly actorUserId: number;
   readonly previousModel: string | null;
   readonly model: string | null;
+}
+
+interface PlanModelChoice extends ModelChoice {
+  readonly provider: ReviewKeyProvider | null;
 }
 
 export type ReviewKeyProvider = (typeof reviewKeyProviders)[number];
@@ -63,13 +76,23 @@ const make = Effect.gen(function* () {
   return {
     findById: (id: number) =>
       databaseEffect("workspaces.find_by_id", () =>
-        client.select().from(workspaces).where(eq(workspaces.id, id)).get(),
-      ).pipe(Effect.map(Option.fromNullishOr<Workspace | undefined>)),
+        client
+          .select(workspaceReviewSelectionFields)
+          .from(workspaces)
+          .leftJoin(workspaceReviewSelections, workspaceSelectionJoin)
+          .leftJoin(workspaceReviewCredentials, workspaceCredentialJoin)
+          .where(eq(workspaces.id, id))
+          .get(),
+      ).pipe(
+        Effect.map((row) =>
+          Option.map(Option.fromNullishOr(row), withActiveReviewCredential),
+        ),
+      ),
     /** The workspace a repository's installation belongs to. */
     findByRepositoryId: (repositoryId: number) =>
       databaseEffect("workspaces.find_by_repository_id", () =>
         client
-          .select({ workspace: workspaces })
+          .select(workspaceReviewSelectionFields)
           .from(repositories)
           .innerJoin(
             githubInstallations,
@@ -79,12 +102,14 @@ const make = Effect.gen(function* () {
             workspaces,
             eq(githubInstallations.workspaceId, workspaces.id),
           )
+          .leftJoin(workspaceReviewSelections, workspaceSelectionJoin)
+          .leftJoin(workspaceReviewCredentials, workspaceCredentialJoin)
           .where(eq(repositories.id, repositoryId))
           .get(),
       ).pipe(
         Effect.map((row) =>
           Option.fromNullishOr(row).pipe(
-            Option.map((found) => found.workspace),
+            Option.map(withActiveReviewCredential),
           ),
         ),
       ),
@@ -310,6 +335,7 @@ const make = Effect.gen(function* () {
               geminiKeyProvider: null,
               geminiKeyUpdatedAt: null,
               geminiKeyUpdatedBy: null,
+              reviewModel: null,
               dataDeletedAt: now,
               updatedAt: now,
             })
@@ -362,12 +388,16 @@ const make = Effect.gen(function* () {
         ]),
       ).pipe(Effect.asVoid),
     /** Sets the paid plan's model, and audits the change. */
-    savePlanModelWithAudit: (choice: ModelChoice) =>
+    savePlanModelWithAudit: (choice: PlanModelChoice) =>
       databaseEffect("workspaces.save_plan_model", () =>
         client.batch([
           client
             .update(workspaces)
             .set({ planModel: choice.model, updatedAt: new Date() })
+            .where(eq(workspaces.id, choice.workspaceId)),
+          client
+            .update(workspaces)
+            .set({ planProviderId: choice.provider })
             .where(eq(workspaces.id, choice.workspaceId)),
           client.insert(auditEvents).values({
             workspaceId: choice.workspaceId,

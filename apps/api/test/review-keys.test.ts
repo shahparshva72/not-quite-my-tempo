@@ -23,6 +23,7 @@ import { GitHubPullRequestClient } from "../src/github/pull-request-client";
 import type { ReviewRequest } from "../src/github/review-request";
 import { TEST_TOKEN_ENCRYPTION_KEY } from "./authentication";
 import { resetAndSeedRepository } from "./database";
+import credentialsMigration from "../../../packages/db/drizzle/0020_dazzling_nehzno.sql?raw";
 
 const db = () => makeLiveLayer(env.DB);
 
@@ -433,6 +434,81 @@ describe("resolving the key inside the review step", () => {
         model: "openai/gpt-4.1",
       }),
     );
+  });
+
+  it("backfills legacy ciphertext and falls back when the selection is absent", async () => {
+    const apiKey = "legacy-gemini-test-key";
+    const model = "gemini-3.7-flash";
+
+    const ciphertext = await Effect.runPromise(
+      encryptToken(TEST_TOKEN_ENCRYPTION_KEY, apiKey, "workspace:1:gemini"),
+    );
+
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE workspaces SET gemini_key_ciphertext = ?, gemini_key_last4 = 'abcd', review_model = ? WHERE id = 1",
+      ).bind(ciphertext, model),
+      env.DB.prepare(
+        "DELETE FROM workspace_review_credentials WHERE workspace_id = 1",
+      ),
+    ]);
+
+    const resolved = Result.succeed({ apiKey, provider: "gemini_api", model });
+
+    expect(await resolve("workspace")).toEqual(resolved);
+
+    const backfill = credentialsMigration
+      .split("--> statement-breakpoint")
+      .filter((statement) => statement.includes("DO NOTHING"))
+      .map((statement) => env.DB.prepare(statement.trim()));
+
+    expect(backfill).toHaveLength(2);
+    await env.DB.batch(backfill);
+    await env.DB.batch(backfill);
+    expect(
+      await env.DB.prepare(
+        `SELECT provider_id, ciphertext, last4, encryption_context_version
+       FROM workspace_review_credentials WHERE workspace_id = 1`,
+      ).all(),
+    ).toMatchObject({
+      results: [
+        {
+          provider_id: "gemini_api",
+          ciphertext,
+          last4: "abcd",
+          encryption_context_version: 1,
+        },
+      ],
+    });
+    expect(await resolve("workspace")).toEqual(resolved);
+
+    await env.DB.prepare(
+      "UPDATE workspace_review_selections SET active_model_id = NULL WHERE workspace_id = 1",
+    ).run();
+    expect(await resolve("workspace")).toEqual(
+      Result.succeed({
+        apiKey,
+        provider: "gemini_api",
+        model: "gemini-3.8-flash",
+      }),
+    );
+
+    await env.DB.prepare(
+      "UPDATE workspaces SET gemini_key_ciphertext = NULL, gemini_key_last4 = NULL WHERE id = 1",
+    ).run();
+    expect(await resolve("workspace")).toEqual(
+      Result.fail(new GeminiKeyUnreadableError()),
+    );
+    expect(
+      await env.DB.prepare(
+        "SELECT id FROM workspace_review_credentials WHERE workspace_id = 1",
+      ).first(),
+    ).toBeNull();
+    expect(
+      await env.DB.prepare(
+        "SELECT workspace_id FROM workspace_review_selections WHERE workspace_id = 1",
+      ).first(),
+    ).toBeNull();
   });
 });
 

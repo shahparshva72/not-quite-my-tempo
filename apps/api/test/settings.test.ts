@@ -116,6 +116,19 @@ describe("workspace settings: Gemini key", () => {
         ),
       ),
     ).toBe(API_KEY);
+    expect(
+      await env.DB.prepare(
+        `SELECT provider_id, ciphertext, last4, encryption_context_version, created_by, updated_by
+         FROM workspace_review_credentials WHERE workspace_id = 1`,
+      ).first(),
+    ).toEqual({
+      provider_id: "gemini_api",
+      ciphertext: stored?.gemini_key_ciphertext,
+      last4: "7890",
+      encryption_context_version: 1,
+      created_by: 2,
+      updated_by: 2,
+    });
     expect(await keyAudits()).toEqual([
       {
         action: "review_key.saved",
@@ -250,6 +263,16 @@ describe("workspace settings: Gemini key", () => {
       gemini_key_ciphertext: null,
       gemini_key_last4: null,
     });
+    expect(
+      await env.DB.prepare(
+        "SELECT id FROM workspace_review_credentials WHERE workspace_id = 1",
+      ).first(),
+    ).toBeNull();
+    expect(
+      await env.DB.prepare(
+        "SELECT workspace_id FROM workspace_review_selections WHERE workspace_id = 1",
+      ).first(),
+    ).toBeNull();
     expect((await keyAudits()).map((row) => row["action"])).toEqual([
       "review_key.saved",
       "review_key.removed",
@@ -483,6 +506,11 @@ describe("workspace settings: providers and models", () => {
     expect((await pick(model)).status).toBe(303);
     expect((await pick("openai/no-strict")).status).toBe(422);
     expect((await storedProvider())?.["review_model"]).toBe(model);
+    expect(
+      await env.DB.prepare(
+        "SELECT active_model_id FROM workspace_review_selections WHERE workspace_id = 1",
+      ).first(),
+    ).toEqual({ active_model_id: model });
   });
 
   it("probes a manually entered OpenRouter model when discovery is unavailable", async () => {
@@ -586,6 +614,11 @@ describe("workspace settings: providers and models", () => {
 
     expect(saved.status).toBe(303);
     expect((await storedProvider())?.["plan_model"]).toBe("gemini-3.5-flash");
+    expect(
+      await env.DB.prepare(
+        "SELECT plan_provider_id FROM workspaces WHERE id = 1",
+      ).first(),
+    ).toEqual({ plan_provider_id: "gemini_api" });
 
     const expensive = await post(
       "/workspaces/1/settings/plan-model",
@@ -595,5 +628,14 @@ describe("workspace settings: providers and models", () => {
 
     expect(expensive.status).toBe(422);
     expect((await storedProvider())?.["plan_model"]).toBe("gemini-3.5-flash");
+
+    await env.DB.prepare(
+      "UPDATE workspaces SET plan_model = 'gemini-3.8-flash' WHERE id = 1",
+    ).run();
+    expect(
+      await env.DB.prepare(
+        "SELECT plan_provider_id FROM workspaces WHERE id = 1",
+      ).first(),
+    ).toEqual({ plan_provider_id: null });
   });
 });

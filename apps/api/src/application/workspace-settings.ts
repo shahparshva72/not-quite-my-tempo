@@ -17,6 +17,7 @@ import {
   vendorOf,
 } from "@not-quite-my-tempo/reviewer";
 import type {
+  GeminiProvider,
   ModelListUnavailableError,
   ModelVendor,
   ProviderDefinition,
@@ -61,6 +62,10 @@ export class ReviewKeyCheckUnavailableError extends Data.TaggedError(
 ) {}
 
 export class NoReviewKeyError extends Data.TaggedError("NoReviewKeyError") {}
+
+class UnsupportedReviewKeyContextError extends Data.TaggedError(
+  "UnsupportedReviewKeyContextError",
+) {}
 
 /** The model isn't one this workspace may choose. */
 export class ModelNotAllowedError extends Data.TaggedError(
@@ -290,6 +295,10 @@ export const decryptWorkspaceKey = (
       return yield* new NoReviewKeyError();
     }
 
+    if (workspace.reviewKeyContextVersion !== 1) {
+      return yield* new UnsupportedReviewKeyContextError();
+    }
+
     // Keys saved before providers were recorded are Gemini API keys.
     const provider: ReviewProvider =
       workspace.geminiKeyProvider ?? "gemini_api";
@@ -413,6 +422,7 @@ export const savePlanModel = (
   workspaceId: number,
   rawModel: string,
   platformVendors: ReadonlySet<ModelVendor>,
+  geminiProvider: GeminiProvider,
 ) =>
   Effect.gen(function* () {
     const viewer = yield* authorizeWorkspace(
@@ -422,18 +432,19 @@ export const savePlanModel = (
     );
 
     const model = rawModel.trim();
+    const known = model === "" ? undefined : findCatalogModel(model);
 
-    if (model !== "") {
-      const known = findCatalogModel(model);
-
-      if (
-        known === undefined ||
+    if (
+      model !== "" &&
+      (known === undefined ||
         !isPlanModel(known) ||
-        !platformVendors.has(known.vendor)
-      ) {
-        return yield* new ModelNotAllowedError({ model });
-      }
+        !platformVendors.has(known.vendor))
+    ) {
+      return yield* new ModelNotAllowedError({ model });
     }
+
+    const provider =
+      known?.vendor === "google" ? geminiProvider : (known?.vendor ?? null);
 
     yield* WorkspaceRepository.use((store) =>
       store.savePlanModelWithAudit({
@@ -441,6 +452,7 @@ export const savePlanModel = (
         actorUserId: access.userId,
         previousModel: viewer.workspace.planModel,
         model: model === "" ? null : model,
+        provider,
       }),
     );
   });

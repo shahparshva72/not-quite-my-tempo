@@ -247,8 +247,14 @@ export const defaultReviewModel = (provider: ReviewProvider): string => {
 
 export const DEFAULT_PLAN_MODEL = DEFAULT_PLAN_CATALOG_MODEL.id;
 
-export const findCatalogModel = (id: string): CatalogModel | undefined =>
-  MODEL_CATALOG.find((model) => model.id === id);
+export const findCatalogModel = (
+  id: string,
+  vendor?: ReviewKeyVendor,
+): CatalogModel | undefined =>
+  MODEL_CATALOG.find(
+    (model) =>
+      model.id === id && (vendor === undefined || model.vendor === vendor),
+  );
 
 /**
  * The effort a review runs at. Own-key models outside the catalog get

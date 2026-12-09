@@ -39,6 +39,7 @@ export const workspaces = sqliteTable("workspaces", {
   reviewModel: text("review_model"),
   // The paid plan's model (a catalog model); null means the plan default.
   planModel: text("plan_model"),
+  planProviderId: text("plan_provider_id", { enum: reviewKeyProviders }),
   // The workspace's Polar subscription as Fletcher last read it from
   // Polar's API. Webhooks only trigger that read, so
   // these never come from a webhook payload. subscriptionStatus is Polar's

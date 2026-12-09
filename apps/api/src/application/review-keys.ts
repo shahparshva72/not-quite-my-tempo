@@ -19,6 +19,7 @@ import {
   findCatalogModel,
   isPlanModel,
   reviewCreditsX100,
+  vendorOf,
 } from "@not-quite-my-tempo/reviewer";
 import type {
   CatalogModel,
@@ -166,7 +167,12 @@ export const chosenPlanModel = (
   const picked =
     workspace.planModel === null
       ? undefined
-      : findCatalogModel(workspace.planModel);
+      : findCatalogModel(
+          workspace.planModel,
+          workspace.planProviderId === null
+            ? undefined
+            : vendorOf(workspace.planProviderId),
+        );
 
   return picked !== undefined &&
     isPlanModel(picked) &&

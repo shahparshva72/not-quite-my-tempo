@@ -1436,12 +1436,15 @@ app.post("/workspaces/:id/settings/plan-model", (c) =>
       );
     }
 
+    const keys = platformKeysOf(c.env);
+
     return Effect.runPromise(
       savePlanModel(
         session,
         workspaceId.value,
         form.value.model,
-        platformVendors(platformKeysOf(c.env)),
+        platformVendors(keys),
+        keys.gemini.provider,
       ).pipe(
         Effect.provide(makeLiveLayer(c.env.DB)),
         Effect.match({

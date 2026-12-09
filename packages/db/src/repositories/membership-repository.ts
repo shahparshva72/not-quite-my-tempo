@@ -5,12 +5,23 @@ import { databaseEffect } from "../errors.js";
 import { auditEvents } from "../schema/audit-events.js";
 import { memberships } from "../schema/memberships.js";
 import { users } from "../schema/users.js";
+import {
+  workspaceReviewCredentials,
+  workspaceReviewSelections,
+} from "../schema/workspace-review-credentials.js";
 import { workspaces } from "../schema/workspaces.js";
 import { Database } from "../services/database.js";
+import {
+  withActiveReviewCredential,
+  workspaceCredentialJoin,
+  workspaceReviewSelectionFields,
+  workspaceSelectionJoin,
+} from "./workspace-review-selection.js";
+import type { Workspace } from "./workspace-review-selection.js";
 
 export type Membership = typeof memberships.$inferSelect;
 
-export type Workspace = typeof workspaces.$inferSelect;
+export type { Workspace } from "./workspace-review-selection.js";
 
 export type WorkspaceRole = "owner" | "admin" | "member";
 
@@ -114,9 +125,14 @@ const make = Effect.gen(function* () {
     findForUser: (workspaceId: number, userId: number) =>
       databaseEffect("memberships.find_for_user", () =>
         client
-          .select({ membership: memberships, workspace: workspaces })
+          .select({
+            membership: memberships,
+            ...workspaceReviewSelectionFields,
+          })
           .from(memberships)
           .innerJoin(workspaces, eq(memberships.workspaceId, workspaces.id))
+          .leftJoin(workspaceReviewSelections, workspaceSelectionJoin)
+          .leftJoin(workspaceReviewCredentials, workspaceCredentialJoin)
           .where(
             and(
               eq(memberships.workspaceId, workspaceId),
@@ -128,7 +144,7 @@ const make = Effect.gen(function* () {
         Effect.map((row) =>
           Option.fromNullishOr(row).pipe(
             Option.map((found): WorkspaceMembership => ({
-              workspace: found.workspace,
+              workspace: withActiveReviewCredential(found),
               role: effectiveRole(found.membership),
               verifiedAt: found.membership.verifiedAt,
             })),
@@ -183,16 +199,21 @@ const make = Effect.gen(function* () {
     listForUser: (userId: number) =>
       databaseEffect("memberships.list_for_user", () =>
         client
-          .select({ membership: memberships, workspace: workspaces })
+          .select({
+            membership: memberships,
+            ...workspaceReviewSelectionFields,
+          })
           .from(memberships)
           .innerJoin(workspaces, eq(memberships.workspaceId, workspaces.id))
+          .leftJoin(workspaceReviewSelections, workspaceSelectionJoin)
+          .leftJoin(workspaceReviewCredentials, workspaceCredentialJoin)
           .where(eq(memberships.userId, userId))
           .orderBy(workspaces.githubAccountLogin)
           .all(),
       ).pipe(
         Effect.map((rows) =>
           rows.map((row): WorkspaceMembership => ({
-            workspace: row.workspace,
+            workspace: withActiveReviewCredential(row),
             role: effectiveRole(row.membership),
             verifiedAt: row.membership.verifiedAt,
           })),
