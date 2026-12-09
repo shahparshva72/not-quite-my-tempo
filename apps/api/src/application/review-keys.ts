@@ -319,7 +319,7 @@ export const chooseReviewKey = (
       return choice("none");
     }
 
-    const hasOwnKey = workspace.value.geminiKeyCiphertext !== null;
+    const hasOwnKey = workspace.value.reviewCredential !== null;
 
     const now = yield* Clock.currentTimeMillis;
 
@@ -472,7 +472,9 @@ export const resolveReviewKey = (
           decryptWorkspaceKey(found, encryptionKey).pipe(
             Effect.map((key): ResolvedReviewKey => ({
               ...key,
-              model: found.reviewModel ?? defaultReviewModel(key.provider),
+              model:
+                found.reviewCredential?.modelId ??
+                defaultReviewModel(key.provider),
             })),
             Effect.mapError(() => new GeminiKeyUnreadableError()),
           ),

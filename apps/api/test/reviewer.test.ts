@@ -9,6 +9,9 @@ import {
   FLETCHER_RUTHLESS_SYSTEM_PROMPT,
   FLETCHER_SYSTEM_PROMPT,
   GeminiReview,
+  GeminiFinding,
+  Review,
+  ReviewFinding,
   PROVIDER_DEFINITIONS,
   REVIEW_KEY_CHOICES,
   Reviewer,
@@ -940,6 +943,11 @@ describe("Reviewer on Anthropic", () => {
 });
 
 describe("golden review schema", () => {
+  it("keeps the old schema exports as aliases", () => {
+    expect(GeminiFinding).toBe(ReviewFinding);
+    expect(GeminiReview).toBe(Review);
+  });
+
   it("keeps the decoded review shape stable across prompt revisions", () => {
     const decoded = Schema.decodeUnknownSync(GeminiReview)(reviewJson);
 

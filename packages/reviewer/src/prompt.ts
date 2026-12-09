@@ -45,7 +45,7 @@ export interface RepositoryContext {
   readonly omittedFiles: readonly string[];
 }
 
-export interface GeminiReviewInput {
+export interface ReviewInput {
   readonly repository: string;
   readonly pullRequestNumber: number;
   readonly title: string;
@@ -56,6 +56,9 @@ export interface GeminiReviewInput {
   readonly intensity: ReviewIntensity;
   readonly tone: ReviewTone;
 }
+
+/** @deprecated Use ReviewInput. */
+export type GeminiReviewInput = ReviewInput;
 
 const STANDARD_PERSONA = `You are "Fletcher", a legendarily demanding code \
 reviewer modeled on a ruthless conservatory band instructor. You review pull \
@@ -411,7 +414,7 @@ const changedFilesSection = (context: RepositoryContext | null) => {
 // Repository-wide material leads and the pull request follows, so reviews
 // of one repository share a prompt prefix that providers can serve from
 // their prompt cache (Gemini caches implicitly from 4,096 tokens).
-export const buildReviewUserPrompt = (input: GeminiReviewInput) => {
+export const buildReviewUserPrompt = (input: ReviewInput) => {
   const description =
     input.body === null || input.body === ""
       ? "(no description provided — noted.)"

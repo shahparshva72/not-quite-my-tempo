@@ -461,15 +461,17 @@ const trialMeter = (remaining: number, total: number) =>
     ></span
   ></span>`;
 
-const ownKeyStatus = (workspace: Workspace) =>
-  `Reviews use this workspace's ${providerName(keyProvider(workspace))} key.`;
+const ownKeyStatus = (provider: ReviewProvider) =>
+  `Reviews use this workspace's ${providerName(provider)} key.`;
 
 /** One line on the dashboard: whose key reviews use. */
 const keyStatusLine = (workspace: Workspace, trialReviewsUsed: number) => {
   const trial = trialStatus(trialReviewsUsed);
+  const credential = workspace.reviewCredential;
 
-  return workspace.geminiKeyLast4 !== null
-    ? html`${icon("key")} <span class="quiet">${ownKeyStatus(workspace)}</span>`
+  return credential !== null
+    ? html`${icon("key")}
+        <span class="quiet">${ownKeyStatus(credential.providerId)}</span>`
     : trial.remaining > 0
       ? html`${trialMeter(trial.remaining, trial.total)}
           <span class="quiet"
@@ -771,25 +773,24 @@ const providerName = (provider: ReviewProvider): string =>
 const vendorName = (vendor: ModelVendor): string =>
   keyProviderForVendor(vendor)?.ui.vendorLabel ?? vendor;
 
-const keyProvider = (workspace: Workspace): ReviewProvider =>
-  workspace.geminiKeyProvider ?? "gemini_api";
-
-const ownKeyModel = (workspace: Workspace) =>
-  workspace.reviewModel ?? defaultReviewModel(keyProvider(workspace));
-
 const keySummary = (workspace: Workspace, trial: TrialStatus, now: Date) => {
-  if (workspace.geminiKeyLast4 !== null) {
+  const credential = workspace.reviewCredential;
+
+  if (credential !== null) {
+    const { last4, modelId, providerId, updatedAt } = credential;
+    const model = modelId ?? defaultReviewModel(providerId);
+
     return html`<div class="key-chip">
       <span class="feature-icon">${icon("key")}</span>
       <p>
-        Reviews use this workspace's ${providerName(keyProvider(workspace))}
-        key, ending in <span class="code">…${workspace.geminiKeyLast4}</span>,
-        with <span class="code">${ownKeyModel(workspace)}</span>.
-        ${
-          workspace.geminiKeyUpdatedAt === null
+        Reviews use this workspace's ${providerName(providerId)}
+        key${
+          last4 === null
             ? ""
-            : html`Added ${relativeTime(workspace.geminiKeyUpdatedAt, now)}.`
+            : html`, ending in <span class="code">…${last4}</span>,`
         }
+        with <span class="code">${model}</span>. Added
+        ${relativeTime(updatedAt, now)}.
         ${
           hasPaidPlan(workspace, now)
             ? "Plan credits are spent first; this key takes over when they run out."
@@ -925,7 +926,7 @@ const planSummary = (workspace: Workspace, offer: PaidPlanOffer, now: Date) => {
     return html`<p>
       <span class="badge badge-brass">${planName(offer)}</span>
       ${
-        workspace.geminiKeyLast4 === null
+        workspace.reviewCredential === null
           ? "Reviews spend the plan's credits on Fletcher's keys."
           : "Reviews spend the plan's credits first, then this workspace's own key."
       }
@@ -1031,18 +1032,19 @@ const planCard = (
 };
 
 const ownKeyModelForm = (
-  workspace: Workspace,
+  workspaceId: number,
+  credential: NonNullable<Workspace["reviewCredential"]>,
   models: Option.Option<readonly string[]>,
 ) => {
-  const current = workspace.reviewModel ?? "";
-  const provider = keyProvider(workspace);
+  const current = credential.modelId ?? "";
+  const provider = credential.providerId;
   const fallback = defaultReviewModel(provider);
   const definition: ProviderDefinition = PROVIDER_DEFINITIONS[provider];
 
   return html`<form
     class="key-form"
     method="post"
-    action="/workspaces/${workspace.id}/settings/review-model"
+    action="/workspaces/${workspaceId}/settings/review-model"
   >
     <label for="review-model">Model for reviews on this key</label>
     ${Option.match(models, {
@@ -1086,10 +1088,10 @@ const ownKeyModelForm = (
 };
 
 const providerChoice = (workspace: Workspace) => {
+  const credential = workspace.reviewCredential;
+
   const current =
-    workspace.geminiKeyLast4 === null
-      ? "google"
-      : vendorOf(keyProvider(workspace));
+    credential === null ? "google" : vendorOf(credential.providerId);
 
   return html`<fieldset class="provider-choice">
     <legend>Provider</legend>
@@ -1177,7 +1179,8 @@ export const settingsPage = (
 ) => {
   const { workspace, viewerRole, trial, offer } = data;
   const canManage = workspaceActionAllowed(viewerRole, "manage_settings");
-  const hasKey = workspace.geminiKeyLast4 !== null;
+  const credential = workspace.reviewCredential;
+  const hasKey = credential !== null;
 
   return layout(
     `Settings for ${workspace.githubAccountLogin}`,
@@ -1242,7 +1245,7 @@ export const settingsPage = (
                         ${hasKey ? "Replace key" : "Save key"}
                       </button>
                     </form>
-                    ${hasKey ? ownKeyModelForm(workspace, data.ownKeyModels) : ""}`
+                    ${credential === null ? "" : ownKeyModelForm(workspace.id, credential, data.ownKeyModels)}`
                 : html`<p class="quiet" style="margin: 1rem 0 0">
                     Only admins and owners can change the key or model.
                   </p>`

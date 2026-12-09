@@ -22,7 +22,7 @@ import {
 } from "@not-quite-my-tempo/reviewer";
 import type { DatabaseError, Finding, ReviewRun } from "@not-quite-my-tempo/db";
 import type {
-  GeminiReview,
+  Review,
   PriorReview,
   ProviderDefinition,
   RepositoryContext,
@@ -476,7 +476,7 @@ export const postReviewToGitHub = (
   installationToken: string,
   request: ReviewRequest,
   reviewRunId: number,
-  review: GeminiReview,
+  review: Review,
   diff: string,
   tone: ReviewTone,
   // A line above the verdict, e.g. that a smaller model wrote the review.

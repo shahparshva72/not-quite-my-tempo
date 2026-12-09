@@ -117,8 +117,43 @@ const make = Effect.gen(function* () {
     saveReviewKeyWithAudit: (saved: SavedReviewKey) =>
       databaseEffect("workspaces.save_review_key", () => {
         const now = new Date();
+        const id = `legacy:${saved.workspaceId}`;
+
+        const credential = {
+          providerId: saved.provider,
+          ciphertext: saved.ciphertext,
+          last4: saved.last4,
+          encryptionContextVersion: 1,
+          updatedBy: saved.actorUserId,
+          updatedAt: now,
+        };
+
+        const selection = {
+          activeCredentialId: id,
+          activeModelId: saved.model,
+        };
 
         return client.batch([
+          client
+            .insert(workspaceReviewCredentials)
+            .values({
+              ...credential,
+              id,
+              workspaceId: saved.workspaceId,
+              createdAt: now,
+              createdBy: saved.actorUserId,
+            })
+            .onConflictDoUpdate({
+              target: workspaceReviewCredentials.id,
+              set: credential,
+            }),
+          client
+            .insert(workspaceReviewSelections)
+            .values({ ...selection, workspaceId: saved.workspaceId })
+            .onConflictDoUpdate({
+              target: workspaceReviewSelections.workspaceId,
+              set: selection,
+            }),
           client
             .update(workspaces)
             .set({
@@ -328,6 +363,9 @@ const make = Effect.gen(function* () {
             .delete(memberships)
             .where(eq(memberships.workspaceId, workspaceId)),
           client
+            .delete(workspaceReviewCredentials)
+            .where(eq(workspaceReviewCredentials.workspaceId, workspaceId)),
+          client
             .update(workspaces)
             .set({
               geminiKeyCiphertext: null,
@@ -347,6 +385,11 @@ const make = Effect.gen(function* () {
         const now = new Date();
 
         return client.batch([
+          client
+            .delete(workspaceReviewCredentials)
+            .where(
+              eq(workspaceReviewCredentials.workspaceId, change.workspaceId),
+            ),
           client
             .update(workspaces)
             .set({
@@ -373,6 +416,12 @@ const make = Effect.gen(function* () {
     saveReviewModelWithAudit: (choice: ModelChoice) =>
       databaseEffect("workspaces.save_review_model", () =>
         client.batch([
+          client
+            .update(workspaceReviewSelections)
+            .set({ activeModelId: choice.model })
+            .where(
+              eq(workspaceReviewSelections.workspaceId, choice.workspaceId),
+            ),
           client
             .update(workspaces)
             .set({ reviewModel: choice.model, updatedAt: new Date() })
