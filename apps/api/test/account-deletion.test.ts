@@ -278,6 +278,16 @@ describe("deleting a workspace's data", () => {
     expect(await count("SELECT count(*) AS n FROM review_run_retries")).toBe(0);
     expect(
       await count(
+        "SELECT count(*) AS n FROM workspace_review_credentials WHERE workspace_id = 1",
+      ),
+    ).toBe(0);
+    expect(
+      await count(
+        "SELECT count(*) AS n FROM workspace_review_selections WHERE workspace_id = 1",
+      ),
+    ).toBe(0);
+    expect(
+      await count(
         "SELECT count(*) AS n FROM memberships WHERE workspace_id = 1",
       ),
     ).toBe(0);

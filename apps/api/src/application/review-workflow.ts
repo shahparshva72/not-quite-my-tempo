@@ -363,16 +363,19 @@ const catalogCostUsdMicros = (result: ReviewResult) => {
     return null;
   }
 
-  return Option.match(Option.fromNullishOr(findCatalogModel(result.model)), {
-    onNone: () => null,
-    onSome: (model) =>
-      reviewCostUsdMicros(
-        model,
-        result.usage.inputTokens,
-        result.usage.outputTokens,
-        result.usage.cachedInputTokens ?? null,
-      ),
-  });
+  return Option.match(
+    Option.fromNullishOr(findCatalogModel(result.model, definition.vendor)),
+    {
+      onNone: () => null,
+      onSome: (model) =>
+        reviewCostUsdMicros(
+          model,
+          result.usage.inputTokens,
+          result.usage.outputTokens,
+          result.usage.cachedInputTokens ?? null,
+        ),
+    },
+  );
 };
 
 const persistReview = (

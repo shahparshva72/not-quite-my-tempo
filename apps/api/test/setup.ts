@@ -21,6 +21,7 @@ import migration0016 from "../../../packages/db/drizzle/0016_violet_marauders.sq
 import migration0017 from "../../../packages/db/drizzle/0017_legal_blob.sql?raw";
 import migration0018 from "../../../packages/db/drizzle/0018_bizarre_smiling_tiger.sql?raw";
 import migration0019 from "../../../packages/db/drizzle/0019_rainy_slyde.sql?raw";
+import migration0020 from "../../../packages/db/drizzle/0020_dazzling_nehzno.sql?raw";
 
 const migrations = [
   migration0000,
@@ -43,6 +44,7 @@ const migrations = [
   migration0017,
   migration0018,
   migration0019,
+  migration0020,
 ];
 
 beforeAll(async () => {

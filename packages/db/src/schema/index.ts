@@ -23,3 +23,5 @@ export * from "./user-active-days.js";
 export * from "./users.js";
 
 export * from "./workspaces.js";
+
+export * from "./workspace-review-credentials.js";
