@@ -46,7 +46,7 @@ export const checkReviewKeyEndpoint = (
       try: (signal) =>
         globalThis.fetch(`${definition.baseUrl}${path}`, {
           headers: providerAuthHeaders(definition.auth, apiKey),
-          redirect: "error",
+          redirect: "manual",
           signal,
         }),
       catch: unavailable,

@@ -155,6 +155,7 @@ interface RecordedRequest {
   readonly url: string;
   readonly headers: Headers;
   readonly body: unknown;
+  readonly redirect: RequestRedirect | undefined;
 }
 
 // Answers every provider call locally, recording what was sent.
@@ -170,6 +171,7 @@ const fakeFetch = (
       url: String(url),
       headers: new Headers(init?.headers),
       body: JSON.parse(String(init?.body)),
+      redirect: init?.redirect,
     });
 
     return answer(calls);
@@ -277,6 +279,7 @@ describe("Reviewer on OpenRouter", () => {
     expect(requests[0]?.url).toBe(
       "https://openrouter.ai/api/v1/chat/completions",
     );
+    expect(requests[0]?.redirect).toBe("manual");
     expect(requests[0]?.headers.get("authorization")).toBe(
       "Bearer test-api-key",
     );
