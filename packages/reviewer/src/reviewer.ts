@@ -609,7 +609,9 @@ const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
           headers: request.headers,
           body: request.body,
           redirect:
-            provider.protocol === "openai-chat-compatible" ? "error" : "follow",
+            provider.protocol === "openai-chat-compatible"
+              ? "manual"
+              : "follow",
           signal,
         }),
       catch: (cause) => requestFailed(config.provider, null, String(cause)),
