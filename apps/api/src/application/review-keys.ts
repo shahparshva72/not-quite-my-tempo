@@ -10,8 +10,8 @@ import type {
 } from "@not-quite-my-tempo/db";
 import {
   DEFAULT_GEMINI_MODEL,
-  DEFAULT_MODELS,
   DEFAULT_PLAN_CATALOG_MODEL,
+  defaultReviewModel,
   detectVertexProject,
   downgradeOrder,
   ENABLED_VENDORS,
@@ -19,7 +19,6 @@ import {
   findCatalogModel,
   isPlanModel,
   reviewCreditsX100,
-  vendorOf,
 } from "@not-quite-my-tempo/reviewer";
 import type {
   CatalogModel,
@@ -467,8 +466,7 @@ export const resolveReviewKey = (
           decryptWorkspaceKey(found, encryptionKey).pipe(
             Effect.map((key): ResolvedReviewKey => ({
               ...key,
-              model:
-                found.reviewModel ?? DEFAULT_MODELS[vendorOf(key.provider)],
+              model: found.reviewModel ?? defaultReviewModel(key.provider),
             })),
             Effect.mapError(() => new GeminiKeyUnreadableError()),
           ),
@@ -491,8 +489,8 @@ const blockedComment = (
 
   // Subscribing is only offered where billing is set up.
   const situation = billingEnabled
-    ? `has no review key, and isn't on the paid plan. An admin or owner can add a Gemini key or subscribe ${where}`
-    : `and has no review key. An admin or owner can add a Gemini key ${where}`;
+    ? `has no review key, and isn't on the paid plan. An admin or owner can add a review key or subscribe ${where}`
+    : `and has no review key. An admin or owner can add a review key ${where}`;
 
   return `### 🥁 Fletcher can't review this yet
 
@@ -507,8 +505,8 @@ const pausedComment = (
   const where = settingsLocation(workspaceId, appOrigin);
 
   const fix = billingEnabled
-    ? `An admin or owner can add a Gemini key or subscribe ${where}`
-    : `An admin or owner can add a Gemini key ${where}`;
+    ? `An admin or owner can add a review key or subscribe ${where}`
+    : `An admin or owner can add a review key ${where}`;
 
   return `### 🥁 Fletcher can't review this yet
 
@@ -528,7 +526,7 @@ const creditsComment = (
 
   return `### 🥁 Fletcher can't review this yet
 
-This workspace has used its ${allowance} review credits for this period, ${renewal}. To keep reviewing now, an admin or owner can add your own Gemini key ${settingsLocation(workspaceId, appOrigin)}, then comment \`/fletcher again\` here.`;
+This workspace has used its ${allowance} review credits for this period, ${renewal}. To keep reviewing now, an admin or owner can add a review key ${settingsLocation(workspaceId, appOrigin)}, then comment \`/fletcher again\` here.`;
 };
 
 /** Run error codes for reviews blocked before reaching a model. */

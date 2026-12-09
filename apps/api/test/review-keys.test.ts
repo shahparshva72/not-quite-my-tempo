@@ -398,6 +398,42 @@ describe("resolving the key inside the review step", () => {
 
     expect(wrongKey).toEqual(Result.fail(new GeminiKeyUnreadableError()));
   });
+
+  it("resolves the OpenRouter BYOK model and its own authenticated key context", async () => {
+    const apiKey = "sk-or-v1-test-only-openrouter-key";
+    const context = reviewKeyContext(1, "openrouter");
+
+    expect(context).toBe("workspace:1:openrouter");
+
+    const ciphertext = await Effect.runPromise(
+      encryptToken(TEST_TOKEN_ENCRYPTION_KEY, apiKey, context),
+    );
+
+    await env.DB.prepare(
+      "UPDATE workspaces SET gemini_key_ciphertext = ?, gemini_key_provider = 'openrouter' WHERE id = 1",
+    )
+      .bind(ciphertext)
+      .run();
+
+    expect(await resolve("workspace")).toEqual(
+      Result.succeed({
+        apiKey,
+        provider: "openrouter",
+        model: "openai/gpt-4.1-mini",
+      }),
+    );
+
+    await env.DB.prepare(
+      "UPDATE workspaces SET review_model = 'openai/gpt-4.1' WHERE id = 1",
+    ).run();
+    expect(await resolve("workspace")).toEqual(
+      Result.succeed({
+        apiKey,
+        provider: "openrouter",
+        model: "openai/gpt-4.1",
+      }),
+    );
+  });
 });
 
 describe("explaining a blocked review", () => {
@@ -504,8 +540,8 @@ describe("explaining a blocked review", () => {
     await explain((await createRun("blocked-paid", 43)).id, withBilling, true);
 
     expect(withoutBilling[0]).not.toContain("subscribe");
-    expect(withoutBilling[0]).toContain("can add a Gemini key at");
-    expect(withBilling[0]).toContain("Gemini key or subscribe at");
+    expect(withoutBilling[0]).toContain("can add a review key at");
+    expect(withBilling[0]).toContain("review key or subscribe at");
   });
 });
 

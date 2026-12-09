@@ -16,6 +16,7 @@ import {
 import {
   filterReviewBySeverity,
   findCatalogModel,
+  PROVIDER_DEFINITIONS,
   reviewCostUsdMicros,
   Reviewer,
 } from "@not-quite-my-tempo/reviewer";
@@ -23,6 +24,7 @@ import type { DatabaseError, Finding, ReviewRun } from "@not-quite-my-tempo/db";
 import type {
   GeminiReview,
   PriorReview,
+  ProviderDefinition,
   RepositoryContext,
   ReviewTone,
 } from "@not-quite-my-tempo/reviewer";
@@ -354,8 +356,14 @@ export const performGeminiReview = (
 /** The provider recorded for reviews run on the repository's own runner. */
 export const RUNNER_REVIEW_PROVIDER = "claude_actions";
 
-const catalogCostUsdMicros = (result: ReviewResult) =>
-  Option.match(Option.fromNullishOr(findCatalogModel(result.model)), {
+const catalogCostUsdMicros = (result: ReviewResult) => {
+  const definition: ProviderDefinition = PROVIDER_DEFINITIONS[result.provider];
+
+  if (definition.pricing === "unknown") {
+    return null;
+  }
+
+  return Option.match(Option.fromNullishOr(findCatalogModel(result.model)), {
     onNone: () => null,
     onSome: (model) =>
       reviewCostUsdMicros(
@@ -365,6 +373,7 @@ const catalogCostUsdMicros = (result: ReviewResult) =>
         result.usage.cachedInputTokens ?? null,
       ),
   });
+};
 
 const persistReview = (
   reviewRunId: number,

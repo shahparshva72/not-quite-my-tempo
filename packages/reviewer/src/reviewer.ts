@@ -234,6 +234,28 @@ const AnthropicEnvelope = Schema.Struct({
   ),
 });
 
+const ChatCompletionEnvelope = Schema.Struct({
+  choices: Schema.Array(
+    Schema.Struct({
+      finish_reason: Schema.NullOr(Schema.String),
+      message: Schema.Struct({
+        content: Schema.optional(Schema.NullOr(Schema.String)),
+        refusal: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    }),
+  ),
+  usage: Schema.optional(
+    Schema.Struct({
+      prompt_tokens: OptionalCount,
+      completion_tokens: OptionalCount,
+      total_tokens: OptionalCount,
+      prompt_tokens_details: Schema.optional(
+        Schema.Struct({ cached_tokens: OptionalCount }),
+      ),
+    }),
+  ),
+});
+
 const invalidOutput = (provider: ReviewProvider, detail: string) =>
   new ReviewOutputInvalidError({ provider, detail: truncateDetail(detail) });
 
@@ -461,9 +483,86 @@ const anthropicRequest = (
     ),
 });
 
+const chatCompletionRequest = (
+  config: ReviewerConfig,
+  input: GeminiReviewInput,
+  provider: ProviderDefinition,
+): ProviderRequest => {
+  const body = {
+    model: config.model,
+    messages: [
+      {
+        role: "system",
+        content: buildSystemPrompt(input.intensity, input.tone),
+      },
+      { role: "user", content: buildReviewUserPrompt(input) },
+    ],
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: REVIEW_OBJECT_NAME,
+        strict: true,
+        schema: reviewJsonSchema,
+      },
+    },
+    reasoning_effort: provider.capabilities.reasoning
+      ? reviewEffort(config.model)
+      : undefined,
+    provider: provider.capabilities.requireParameters
+      ? { require_parameters: true }
+      : undefined,
+  };
+
+  return {
+    url: `${config.baseUrl ?? provider.baseUrl}/chat/completions`,
+    headers: {
+      "content-type": "application/json",
+      ...providerAuthHeaders(provider.auth, config.apiKey),
+    },
+    body: JSON.stringify(body),
+    read: (body) =>
+      Schema.decodeUnknownEffect(Schema.fromJsonString(ChatCompletionEnvelope))(
+        body,
+      ).pipe(
+        Effect.mapError(() =>
+          invalidOutput(config.provider, "Invalid Chat Completions response"),
+        ),
+        Effect.flatMap((envelope) => {
+          const choice = envelope.choices[0];
+
+          if (choice?.finish_reason !== "stop") {
+            return Effect.fail(
+              invalidOutput(config.provider, "No complete review"),
+            );
+          }
+
+          const { content, refusal } = choice.message;
+
+          if (refusal != null || content == null || content === "") {
+            return Effect.fail(
+              invalidOutput(config.provider, "No review content"),
+            );
+          }
+
+          return Effect.succeed({
+            reviewJson: content,
+            usage: {
+              inputTokens: envelope.usage?.prompt_tokens ?? null,
+              outputTokens: envelope.usage?.completion_tokens ?? null,
+              totalTokens: envelope.usage?.total_tokens ?? null,
+              cachedInputTokens:
+                envelope.usage?.prompt_tokens_details?.cached_tokens ?? null,
+            },
+          });
+        }),
+      ),
+  };
+};
+
 const protocolAdapters = {
   gemini: geminiRequest,
   "openai-responses": openAiRequest,
+  "openai-chat-compatible": chatCompletionRequest,
   "anthropic-messages": anthropicRequest,
 } satisfies Record<ProtocolId, typeof geminiRequest>;
 
@@ -490,7 +589,7 @@ const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
       });
     }
 
-    const provider = PROVIDER_DEFINITIONS[config.provider];
+    const provider: ProviderDefinition = PROVIDER_DEFINITIONS[config.provider];
 
     const request = protocolAdapters[provider.protocol](
       config,
@@ -509,6 +608,8 @@ const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
           method: "POST",
           headers: request.headers,
           body: request.body,
+          redirect:
+            provider.protocol === "openai-chat-compatible" ? "error" : "follow",
           signal,
         }),
       catch: (cause) => requestFailed(config.provider, null, String(cause)),
@@ -529,7 +630,14 @@ const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
     const review = yield* Schema.decodeUnknownEffect(
       Schema.fromJsonString(GeminiReview),
     )(reply.reviewJson).pipe(
-      Effect.mapError((cause) => invalidOutput(config.provider, cause.message)),
+      Effect.mapError((cause) =>
+        invalidOutput(
+          config.provider,
+          provider.protocol === "openai-chat-compatible"
+            ? "Review did not match the schema"
+            : cause.message,
+        ),
+      ),
     );
 
     return {

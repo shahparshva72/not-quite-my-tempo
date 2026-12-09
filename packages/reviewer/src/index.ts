@@ -30,6 +30,7 @@ export {
   DEFAULT_MODELS,
   DEFAULT_PLAN_CATALOG_MODEL,
   DEFAULT_PLAN_MODEL,
+  defaultReviewModel,
   downgradeOrder,
   ENABLED_VENDORS,
   estimateInputTokens,
@@ -81,7 +82,11 @@ export {
   VERTEX_API_BASE_URL,
 } from "./providers.js";
 
-export type { ProtocolId, ProviderDefinition } from "./providers.js";
+export type {
+  ProtocolId,
+  ProviderDefinition,
+  ReviewKeyVendor,
+} from "./providers.js";
 
 export type {
   ReviewerConfig,
@@ -90,7 +95,11 @@ export type {
   ReviewUsage,
 } from "./reviewer.js";
 
-export { checkGeminiKey, GeminiKeyCheckError } from "./key-check.js";
+export {
+  checkGeminiKey,
+  checkReviewKeyEndpoint,
+  GeminiKeyCheckError,
+} from "./key-check.js";
 
 export type { GeminiKeyCheckConfig } from "./key-check.js";
 
