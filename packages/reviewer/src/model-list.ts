@@ -150,7 +150,7 @@ export const listReviewModels = (
         fetchImpl(
           url,
           discovery.kind === "openrouter"
-            ? { headers, redirect: "error", signal }
+            ? { headers, redirect: "manual", signal }
             : { headers },
         ),
       catch: () => unavailable(null),
