@@ -20,6 +20,8 @@ import {
 } from "@not-quite-my-tempo/reviewer";
 import type { ReviewResult } from "@not-quite-my-tempo/reviewer";
 
+import { renderClaudeWorkflow } from "../dashboard/claude-workflow.js";
+import type { ClaudeWorkflowConfig } from "../dashboard/claude-workflow.js";
 import type { ActionsOidcClaims } from "../github/actions-oidc.js";
 import { ReviewRequest } from "../github/review-request.js";
 import { fetchRepositoryContext } from "./repository-context.js";
@@ -61,18 +63,19 @@ export const RUNNER_OIDC_AUDIENCE = "fletcher";
  * model in the catalog. The plan tiers don't apply, since these reviews run
  * on the owner's subscription, so Opus is offered here too.
  */
-export const RUNNER_MODELS: readonly string[] = MODEL_CATALOG.filter(
+const claudeModels: readonly string[] = MODEL_CATALOG.filter(
   (model) => model.vendor === "anthropic",
 ).map((model) => model.id);
 
 /** The model a repository's runner reviews with. */
 export const runnerModelFor = (
   repository: Pick<GitHubRepository, "runnerModel">,
+  definition: RunnerDefinition = RUNNER_DEFINITIONS.claude_actions,
 ) =>
   repository.runnerModel !== null &&
-  RUNNER_MODELS.includes(repository.runnerModel)
+  definition.models.includes(repository.runnerModel)
     ? repository.runnerModel
-    : DEFAULT_MODELS.anthropic;
+    : definition.defaultModel;
 
 /**
  * Claude Code's turn cap on the runner: room to read the changed files,
@@ -142,6 +145,42 @@ export const RunnerReport = Schema.Struct({
 
 export type RunnerReport = typeof RunnerReport.Type;
 
+export const RUNNER_PROTOCOL_V1 = 1;
+
+export interface RunnerDefinition extends ClaudeWorkflowConfig {
+  readonly id: Exclude<RepositoryReviewRunner, "fletcher">;
+  readonly label: string;
+  readonly models: readonly string[];
+  readonly defaultModel: string;
+  readonly maxTurns: number;
+  readonly renderWorkflow: (origin: string, config: RunnerDefinition) => string;
+  readonly translate: (report: RunnerReport, model: string) => RunnerResult;
+}
+
+export const RUNNER_DEFINITIONS = {
+  claude_actions: {
+    id: "claude_actions",
+    label: "Claude Code",
+    requiredSecret: "CLAUDE_CODE_OAUTH_TOKEN",
+    cliPackage: "@anthropic-ai/claude-code",
+    cliVersion: "2.1.318",
+    allowedTools: ["Read", "Grep", "Glob"],
+    models: claudeModels,
+    defaultModel: DEFAULT_MODELS.anthropic,
+    maxTurns: RUNNER_MAX_TURNS,
+    protocolVersion: RUNNER_PROTOCOL_V1,
+    workflowFile: RUNNER_WORKFLOW_FILE,
+    audience: RUNNER_OIDC_AUDIENCE,
+    renderWorkflow: renderClaudeWorkflow,
+    translate: translateClaudeResult,
+  },
+} satisfies Record<RunnerDefinition["id"], RunnerDefinition>;
+
+export const RUNNER_MODELS = RUNNER_DEFINITIONS.claude_actions.models;
+
+const runnerDefinition = (runnerId: string): RunnerDefinition | undefined =>
+  Object.values(RUNNER_DEFINITIONS).find(({ id }) => id === runnerId);
+
 /** The OIDC token's claims don't fit a runner for this job. */
 export class RunnerClaimsRejectedError extends Data.TaggedError(
   "RunnerClaimsRejectedError",
@@ -208,32 +247,45 @@ const randomJobId = () => {
   return `rj_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 };
 
-/** Where the run's repository reviews: in Fletcher or on its own runner. */
-export const repositoryReviewRunner = (reviewRunId: number) =>
+const repositoryForRun = (reviewRunId: number) =>
   Effect.gen(function* () {
     const run = yield* requireReviewRun(
       reviewRunId,
       ReviewRunRepository.use((store) => store.findById(reviewRunId)),
     );
 
-    const repository = yield* GitHubRepositoryRepository.use((store) =>
+    return yield* GitHubRepositoryRepository.use((store) =>
       store.findById(run.repositoryId),
     );
-
-    return Option.match(repository, {
-      onNone: (): RepositoryReviewRunner => "fletcher",
-      onSome: (found) => found.reviewRunner,
-    });
   });
+
+/** Where the run's repository reviews: in Fletcher or on its own runner. */
+export const repositoryReviewRunner = (reviewRunId: number) =>
+  repositoryForRun(reviewRunId).pipe(
+    Effect.map(
+      Option.match({
+        onNone: (): RepositoryReviewRunner => "fletcher",
+        onSome: (found) => found.reviewRunner,
+      }),
+    ),
+  );
 
 /** Issues the run's runner job; issuing again returns the same job. */
 export const issueRunnerJob = (
   reviewRunId: number,
   workflowInstanceId: string,
   request: ReviewRequest,
+  runnerId: RunnerDefinition["id"] = "claude_actions",
 ) =>
   Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
+    const repository = yield* repositoryForRun(reviewRunId);
+    const definition = RUNNER_DEFINITIONS[runnerId];
+
+    const modelId = Option.match(repository, {
+      onNone: () => definition.defaultModel,
+      onSome: (found) => runnerModelFor(found, definition),
+    });
 
     const job = yield* RunnerJobRepository.use((store) =>
       store.issue({
@@ -244,6 +296,9 @@ export const issueRunnerJob = (
         pullRequestNumber: request.pullRequestNumber,
         headSha: request.headSha,
         request: JSON.stringify(Schema.encodeSync(ReviewRequest)(request)),
+        runnerId,
+        protocolVersion: definition.protocolVersion,
+        modelId,
         expiresAt: new Date(now + JOB_LIFETIME_MILLIS),
       }),
     );
@@ -315,6 +370,7 @@ const checkRunnerClaims = (
 export const claimRunnerJob = (
   claims: ActionsOidcClaims,
   body: RunnerClaimRequest,
+  protocolVersion = RUNNER_PROTOCOL_V1,
 ) =>
   Effect.gen(function* () {
     const githubRepositoryId = yield* checkRunnerClaims(
@@ -335,6 +391,13 @@ export const claimRunnerJob = (
 
     if (Option.isNone(open)) {
       return yield* new RunnerJobNotReadyError();
+    }
+
+    if (
+      open.value.protocolVersion !== protocolVersion ||
+      runnerDefinition(open.value.runnerId) === undefined
+    ) {
+      return yield* new RunnerJobUnavailableError();
     }
 
     const claimed = yield* RunnerJobRepository.use((store) =>
@@ -383,10 +446,18 @@ export const buildRunnerBundle = (
       store.findById(run.repositoryId),
     );
 
-    const model = Option.match(repository, {
-      onNone: () => DEFAULT_MODELS.anthropic,
-      onSome: runnerModelFor,
-    });
+    const definition = runnerDefinition(job.runnerId);
+
+    if (definition === undefined) {
+      return yield* new RunnerJobUnavailableError();
+    }
+
+    const model =
+      job.modelId ??
+      Option.match(repository, {
+        onNone: () => definition.defaultModel,
+        onSome: (found) => runnerModelFor(found, definition),
+      });
 
     const toneOverride = Option.match(repository, {
       onNone: () => null,
@@ -423,11 +494,11 @@ export const buildRunnerBundle = (
     const bundle: RunnerBundle = {
       jobId: job.id,
       model,
-      maxTurns: RUNNER_MAX_TURNS,
+      maxTurns: definition.maxTurns,
       systemPrompt: buildRunnerSystemPrompt(
         pullRequest.config.intensity,
         tone,
-        RUNNER_MAX_TURNS,
+        definition.maxTurns,
       ),
       prompt: buildReviewUserPrompt({
         repository: `${request.owner}/${request.repo}`,
@@ -453,7 +524,10 @@ const failed = (code: RunnerFailureCode, message: string): RunnerResult => ({
 });
 
 /** What the runner's report means for the run. */
-export const runnerResultOf = (report: RunnerReport): RunnerResult => {
+function translateClaudeResult(
+  report: RunnerReport,
+  model: string,
+): RunnerResult {
   if (report.outcome === "cancelled") {
     return failed("runner_cancelled", "The GitHub Actions run was cancelled");
   }
@@ -476,7 +550,7 @@ export const runnerResultOf = (report: RunnerReport): RunnerResult => {
       onSome: (review): RunnerResult => ({
         status: "completed",
         review,
-        model: report.model ?? DEFAULT_MODELS.anthropic,
+        model: report.model ?? model,
         usage: {
           inputTokens: report.inputTokens,
           outputTokens: report.outputTokens,
@@ -488,7 +562,13 @@ export const runnerResultOf = (report: RunnerReport): RunnerResult => {
       }),
     },
   );
-};
+}
+
+export const runnerResultOf = (report: RunnerReport): RunnerResult =>
+  RUNNER_DEFINITIONS.claude_actions.translate(
+    report,
+    RUNNER_DEFINITIONS.claude_actions.defaultModel,
+  );
 
 /**
  * Takes a runner's report for a job it claimed, resumes the Workflow with
@@ -499,6 +579,7 @@ export const reportRunnerJob = (
   claims: ActionsOidcClaims,
   jobId: string,
   report: RunnerReport,
+  protocolVersion = RUNNER_PROTOCOL_V1,
 ) =>
   Effect.gen(function* () {
     const job = yield* RunnerJobRepository.use((store) =>
@@ -520,7 +601,11 @@ export const reportRunnerJob = (
       return yield* new RunnerJobNotFoundError();
     }
 
+    const definition = runnerDefinition(job.runnerId);
+
     if (
+      definition === undefined ||
+      job.protocolVersion !== protocolVersion ||
       job.status !== "claimed" ||
       job.githubRunId !== claims.run_id ||
       job.githubRunAttempt !== claims.run_attempt
@@ -528,7 +613,11 @@ export const reportRunnerJob = (
       return yield* new RunnerJobUnavailableError();
     }
 
-    const result = runnerResultOf(report);
+    const result = definition.translate(
+      report,
+      job.modelId ?? definition.defaultModel,
+    );
+
     const sink = yield* RunnerResultSink;
 
     yield* sink.deliver(job.workflowInstanceId, result);

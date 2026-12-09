@@ -20,7 +20,11 @@ export const vendorOf = (provider: ReviewProvider): ReviewKeyVendor =>
  */
 export const ENABLED_VENDORS: ReadonlySet<ModelVendor> = new Set(
   Object.values(PROVIDER_DEFINITIONS).flatMap(({ enablement, vendor }) =>
-    enablement.platform && vendor !== "openrouter" ? [vendor] : [],
+    enablement.platform &&
+    vendor !== "openrouter" &&
+    vendor !== "openai_compatible"
+      ? [vendor]
+      : [],
   ),
 );
 

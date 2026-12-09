@@ -10,7 +10,7 @@ export const ANTHROPIC_VERSION = "2023-06-01";
 
 export type ModelVendor = "google" | "openai" | "anthropic";
 
-export type ReviewKeyVendor = ModelVendor | "openrouter";
+export type ReviewKeyVendor = ModelVendor | "openrouter" | "openai_compatible";
 
 export type ProtocolId =
   | "gemini"
@@ -41,8 +41,9 @@ export interface ProviderDefinition {
     readonly credential:
       | "google-probe"
       | "list-models"
+      | "synthetic-probe"
       | { readonly path: string };
-    readonly model: "discovery" | "discovery-with-probe-fallback";
+    readonly model: "discovery" | "discovery-with-probe-fallback" | "probe";
     readonly modelPattern?: RegExp;
   };
   readonly capabilities: {
@@ -167,6 +168,34 @@ export const PROVIDER_DEFINITIONS = {
       vendorLabel: "OpenRouter",
       keyHelp:
         "An OpenRouter API key for models that support structured outputs.",
+    },
+  },
+  openai_compatible: {
+    id: "openai_compatible",
+    label: "Custom OpenAI-compatible endpoint",
+    vendor: "openai_compatible",
+    protocol: "openai-chat-compatible",
+    baseUrl: "",
+    auth: { kind: "bearer", keyPattern: /^[A-Za-z0-9._~+/=-]{1,512}$/ },
+    discovery: { kind: "catalog" },
+    validation: {
+      credential: "synthetic-probe",
+      model: "probe",
+      modelPattern: /^[!-~]{1,200}$/,
+    },
+    capabilities: {
+      structuredOutput: "schema",
+      reasoning: false,
+      reportsCachedTokens: true,
+    },
+    defaultModel: "",
+    pricing: "unknown",
+    enablement: { byok: true, platform: false },
+    ui: {
+      keyChoice: true,
+      vendorLabel: "Custom OpenAI-compatible",
+      keyHelp:
+        "A key for your custom endpoint. Fletcher sends pull request and relevant repository content to this endpoint.",
     },
   },
   vertex_express: {

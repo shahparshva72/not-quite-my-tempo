@@ -106,6 +106,8 @@ export {
 
 export type { GeminiKeyCheckConfig } from "./key-check.js";
 
+export { normalizeCustomEndpoint } from "./custom-endpoint.js";
+
 export { listReviewModels, ModelListUnavailableError } from "./model-list.js";
 
 export type { ModelListConfig } from "./model-list.js";

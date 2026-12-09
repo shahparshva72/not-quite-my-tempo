@@ -52,6 +52,7 @@ import {
   reportRunnerJob,
   RunnerClaimRequest,
   RUNNER_MODELS,
+  RUNNER_PROTOCOL_V1,
   RUNNER_OIDC_AUDIENCE,
   RunnerReport,
   RunnerResultSinkLive,
@@ -138,6 +139,7 @@ import { logError } from "./logging.js";
 export { ReviewPullRequestWorkflow } from "./workflows/review-pull-request.js";
 
 type Bindings = Env & {
+  readonly ENABLE_CUSTOM_REVIEW_ENDPOINTS?: string;
   readonly GITHUB_WEBHOOK_SECRET: string;
   readonly GITHUB_APP_ID: string;
   readonly GITHUB_APP_PRIVATE_KEY: string;
@@ -426,12 +428,17 @@ const runnerErrorResponse = (c: AppContext, cause: RunnerRouteError) =>
 
 // A repository's fletcher-review.yml claims the review waiting for its pull
 // request's commit and gets the prompt to run Claude Code with.
-app.post("/runner/v1/claim", (c) =>
+app.post(`/runner/v${RUNNER_PROTOCOL_V1}/claim`, (c) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const claims = yield* runnerClaims(c);
       const body = yield* readJsonBody(c, RunnerClaimRequest);
-      const { job, request } = yield* claimRunnerJob(claims, body);
+
+      const { job, request } = yield* claimRunnerJob(
+        claims,
+        body,
+        RUNNER_PROTOCOL_V1,
+      );
 
       const installationToken = yield* mintInstallationToken(
         request.installationId,
@@ -456,13 +463,18 @@ app.post("/runner/v1/claim", (c) =>
 );
 
 // The runner reports how its review went; this resumes the review Workflow.
-app.post("/runner/v1/jobs/:id/result", (c) =>
+app.post(`/runner/v${RUNNER_PROTOCOL_V1}/jobs/:id/result`, (c) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const claims = yield* runnerClaims(c);
       const report = yield* readJsonBody(c, RunnerReport);
 
-      return yield* reportRunnerJob(claims, c.req.param("id"), report);
+      return yield* reportRunnerJob(
+        claims,
+        c.req.param("id"),
+        report,
+        RUNNER_PROTOCOL_V1,
+      );
     }).pipe(
       Effect.provide(makeLiveLayer(c.env.DB)),
       Effect.provide(RunnerResultSinkLive(c.env.REVIEW_PULL_REQUEST_WORKFLOW)),
@@ -1121,6 +1133,8 @@ const ReviewKeyForm = Schema.Struct({
     REVIEW_KEY_CHOICES.map((provider) => provider.vendor),
   ),
   api_key: Schema.String,
+  base_url: Schema.optional(Schema.String),
+  custom_model: Schema.optional(Schema.String),
 });
 
 const ModelForm = Schema.Struct({ model: Schema.String });
@@ -1181,6 +1195,7 @@ const renderSettings = (
                 {
                   ...data,
                   offer,
+                  allowCustom: c.env.ENABLE_CUSTOM_REVIEW_ENDPOINTS === "true",
                   creditAllowance: planMonthlyCredits(
                     c.env.PLAN_MONTHLY_CREDITS,
                   ),
@@ -1257,6 +1272,12 @@ app.post("/workspaces/:id/settings/review-key", (c) =>
         form.value.vendor,
         form.value.api_key,
         c.env.TOKEN_ENCRYPTION_KEY,
+        c.env.ENABLE_CUSTOM_REVIEW_ENDPOINTS === "true"
+          ? {
+              baseUrl: form.value.base_url ?? "",
+              model: form.value.custom_model ?? "",
+            }
+          : undefined,
       ).pipe(
         Effect.provide(makeLiveLayer(c.env.DB)),
         Effect.provide(ReviewKeyCheckerLive),
@@ -1280,6 +1301,10 @@ app.post("/workspaces/:id/settings/review-key", (c) =>
                     Match.when(
                       "format",
                       (): SettingsNotice => "invalid_format",
+                    ),
+                    Match.when(
+                      "endpoint",
+                      (): SettingsNotice => "invalid_endpoint",
                     ),
                     Match.when(
                       "wrong_provider",
@@ -1369,6 +1394,7 @@ app.post("/workspaces/:id/settings/review-model", (c) =>
         workspaceId.value,
         form.value.model,
         c.env.TOKEN_ENCRYPTION_KEY,
+        c.env.ENABLE_CUSTOM_REVIEW_ENDPOINTS === "true",
       ).pipe(
         Effect.provide(makeLiveLayer(c.env.DB)),
         Effect.provide(ReviewKeyCheckerLive),

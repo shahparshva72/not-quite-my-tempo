@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option } from "effect";
+import { Context, Data, Effect, Layer, Option, Schema } from "effect";
 import {
   ReviewRunRepository,
   WorkspaceRepository,
@@ -11,6 +11,7 @@ import {
   isPlanModel,
   keyProviderForVendor,
   listReviewModels,
+  normalizeCustomEndpoint,
   PROVIDER_DEFINITIONS,
   Reviewer,
   ReviewerLive,
@@ -51,6 +52,7 @@ export class InvalidReviewKeyError extends Data.TaggedError(
 )<{
   readonly reason:
     | "format"
+    | "endpoint"
     | "rejected"
     | "wrong_provider"
     | "provider_disabled";
@@ -121,6 +123,10 @@ export const ReviewKeyCheckerLive = Layer.succeed(
           Effect.map(Option.map(() => definition.id)),
           Effect.mapError(unavailable),
         );
+      }
+
+      if (credential === "synthetic-probe") {
+        return Effect.succeed(Option.none());
       }
 
       return checkReviewKeyEndpoint(
@@ -198,6 +204,7 @@ export const saveReviewKey = (
   vendor: ReviewKeyVendor,
   rawKey: string,
   encryptionKey: string | undefined,
+  customEndpoint?: { readonly baseUrl: string; readonly model: string },
 ) =>
   Effect.gen(function* () {
     const viewer = yield* authorizeWorkspace(
@@ -207,8 +214,12 @@ export const saveReviewKey = (
     );
 
     const definition = keyProviderForVendor(vendor);
+    const custom = vendor === "openai_compatible";
 
-    if (definition?.enablement.byok !== true) {
+    if (
+      definition?.enablement.byok !== true ||
+      (custom && customEndpoint === undefined)
+    ) {
       return yield* new InvalidReviewKeyError({ reason: "provider_disabled" });
     }
 
@@ -222,7 +233,35 @@ export const saveReviewKey = (
 
     const checker = yield* ReviewKeyChecker;
 
-    const provider = yield* checker.check(vendor, apiKey);
+    let endpoint: string | undefined;
+    let model: string | null = null;
+
+    if (custom && customEndpoint !== undefined) {
+      endpoint = normalizeCustomEndpoint(customEndpoint.baseUrl);
+      model = customEndpoint.model.trim();
+
+      if (
+        endpoint === undefined ||
+        !PROVIDER_DEFINITIONS.openai_compatible.validation.modelPattern.test(
+          model,
+        )
+      ) {
+        return yield* new InvalidReviewKeyError({ reason: "endpoint" });
+      }
+
+      const supported = yield* probeReviewModel(
+        { apiKey, provider: "openai_compatible", baseUrl: endpoint },
+        model,
+      );
+
+      if (Option.isNone(supported)) {
+        return yield* new InvalidReviewKeyError({ reason: "rejected" });
+      }
+    }
+
+    const provider = custom
+      ? Option.some("openai_compatible" as const)
+      : yield* checker.check(vendor, apiKey);
 
     if (Option.isNone(provider)) {
       return yield* new InvalidReviewKeyError({ reason: "rejected" });
@@ -231,7 +270,9 @@ export const saveReviewKey = (
     const ciphertext = yield* encryptToken(
       encryptionKey,
       apiKey,
-      reviewKeyContext(workspaceId, provider.value),
+      endpoint === undefined
+        ? reviewKeyContext(workspaceId, provider.value)
+        : customReviewKeyContext(workspaceId, endpoint),
     );
 
     const previous = viewer.workspace.reviewCredential;
@@ -244,8 +285,10 @@ export const saveReviewKey = (
         ciphertext,
         last4: apiKey.slice(-4),
         provider: provider.value,
-        model:
-          previous !== null && vendorOf(previous.providerId) === vendor
+        endpoint,
+        model: custom
+          ? model
+          : previous !== null && vendorOf(previous.providerId) === vendor
             ? previous.modelId
             : null,
       }),
@@ -287,10 +330,14 @@ export const removeReviewKey = (access: SessionAccess, workspaceId: number) =>
     });
   });
 
+export const customReviewKeyContext = (workspaceId: number, endpoint: string) =>
+  `workspace:${workspaceId}:openai_compatible:v2:${endpoint}`;
+
 /** The workspace's own key, decrypted, with the API it works with. */
 export const decryptWorkspaceKey = (
   workspace: Workspace,
   encryptionKey: string | undefined,
+  allowCustom = false,
 ) =>
   Effect.gen(function* () {
     const credential = workspace.reviewCredential;
@@ -299,11 +346,32 @@ export const decryptWorkspaceKey = (
       return yield* new NoReviewKeyError();
     }
 
+    const provider = credential.providerId;
+
+    if (provider === "openai_compatible") {
+      const endpoint = credential.connectionMetadata?.["baseUrl"];
+
+      if (
+        !allowCustom ||
+        credential.encryptionContextVersion !== 2 ||
+        !Schema.is(Schema.String)(endpoint) ||
+        normalizeCustomEndpoint(endpoint) !== endpoint
+      ) {
+        return yield* new UnsupportedReviewKeyContextError();
+      }
+
+      const apiKey = yield* decryptToken(
+        encryptionKey,
+        credential.ciphertext,
+        customReviewKeyContext(workspace.id, endpoint),
+      );
+
+      return { apiKey, provider, baseUrl: endpoint };
+    }
+
     if (credential.encryptionContextVersion !== 1) {
       return yield* new UnsupportedReviewKeyContextError();
     }
-
-    const provider = credential.providerId;
 
     const apiKey = yield* decryptToken(
       encryptionKey,
@@ -324,6 +392,10 @@ export const ownKeyModelOptions = (
   encryptionKey: string | undefined,
 ) =>
   Effect.gen(function* () {
+    if (workspace.reviewCredential?.providerId === "openai_compatible") {
+      return Option.none<readonly string[]>();
+    }
+
     const key = yield* decryptWorkspaceKey(workspace, encryptionKey);
 
     const checker = yield* ReviewKeyChecker;
@@ -335,7 +407,7 @@ export const ownKeyModelOptions = (
 const MODEL_ID = /^[A-Za-z0-9._-]{1,100}$/;
 
 const probeReviewModel = (
-  key: { apiKey: string; provider: ReviewProvider },
+  key: { apiKey: string; provider: ReviewProvider; baseUrl?: string },
   model: string,
 ) =>
   Reviewer.use((reviewer) =>
@@ -367,6 +439,7 @@ export const saveReviewModel = (
   workspaceId: number,
   rawModel: string,
   encryptionKey: string | undefined,
+  allowCustom = false,
 ) =>
   Effect.gen(function* () {
     const viewer = yield* authorizeWorkspace(
@@ -377,6 +450,11 @@ export const saveReviewModel = (
 
     const model = rawModel.trim();
     const credential = viewer.workspace.reviewCredential;
+    const custom = credential?.providerId === "openai_compatible";
+
+    if (custom && (!allowCustom || model === "")) {
+      return yield* new ModelNotAllowedError({ model });
+    }
 
     if (model !== "") {
       const definition: ProviderDefinition | undefined =
@@ -390,19 +468,25 @@ export const saveReviewModel = (
         return yield* new ModelNotAllowedError({ model });
       }
 
-      const key = yield* decryptWorkspaceKey(viewer.workspace, encryptionKey);
+      const key = yield* decryptWorkspaceKey(
+        viewer.workspace,
+        encryptionKey,
+        allowCustom,
+      );
 
       const checker = yield* ReviewKeyChecker;
 
-      const models = yield* checker
-        .listModels(key.provider, key.apiKey)
-        .pipe(
-          Effect.catchTag("ModelListUnavailableError", () =>
-            validation?.model === "discovery-with-probe-fallback"
-              ? probeReviewModel(key, model)
-              : Effect.fail(new ReviewKeyCheckUnavailableError()),
-          ),
-        );
+      const models = custom
+        ? yield* probeReviewModel(key, model)
+        : yield* checker
+            .listModels(key.provider, key.apiKey)
+            .pipe(
+              Effect.catchTag("ModelListUnavailableError", () =>
+                validation?.model === "discovery-with-probe-fallback"
+                  ? probeReviewModel(key, model)
+                  : Effect.fail(new ReviewKeyCheckUnavailableError()),
+              ),
+            );
 
       if (Option.isNone(models) || !models.value.includes(model)) {
         return yield* new ModelNotAllowedError({ model });
@@ -415,6 +499,7 @@ export const saveReviewModel = (
         actorUserId: access.userId,
         previousModel: credential?.modelId ?? null,
         model: model === "" ? null : model,
+        mirrorLegacy: !custom,
       }),
     );
   });

@@ -113,10 +113,11 @@ export const providerErrorFor = (
     provider,
     reason: failureReasonFor(provider, status, body),
     status,
-    detail:
-      provider === "openrouter"
-        ? `OpenRouter HTTP ${status}`
-        : truncateDetail(body),
+    detail: Match.value(provider).pipe(
+      Match.when("openai_compatible", () => `Custom endpoint HTTP ${status}`),
+      Match.when("openrouter", () => `OpenRouter HTTP ${status}`),
+      Match.orElse(() => truncateDetail(body)),
+    ),
   });
 
 /** Worth another attempt: rate limits, outages, network failures, timeouts. */

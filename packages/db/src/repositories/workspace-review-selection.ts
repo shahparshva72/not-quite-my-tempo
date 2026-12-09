@@ -18,6 +18,7 @@ const {
 
 const credentialColumns = {
   ciphertext: workspaceReviewCredentials.ciphertext,
+  connectionMetadata: workspaceReviewCredentials.connectionMetadata,
   last4: workspaceReviewCredentials.last4,
   providerId: workspaceReviewCredentials.providerId,
   updatedAt: workspaceReviewCredentials.updatedAt,

@@ -22,6 +22,7 @@ import {
 import type { ReviewerError } from "./errors.js";
 import { buildReviewUserPrompt, buildSystemPrompt } from "./prompt.js";
 import type { ReviewInput } from "./prompt.js";
+import { normalizeCustomEndpoint } from "./custom-endpoint.js";
 import {
   ANTHROPIC_VERSION,
   PROVIDER_DEFINITIONS,
@@ -575,7 +576,10 @@ const requestFailed = (
     provider,
     reason: "request_failed",
     status,
-    detail: truncateDetail(String(cause)),
+    detail:
+      provider === "openai_compatible"
+        ? "Custom endpoint request failed"
+        : truncateDetail(String(cause)),
   });
 
 const requestReview = (config: ReviewerConfig, input: ReviewInput) =>
@@ -590,6 +594,23 @@ const requestReview = (config: ReviewerConfig, input: ReviewInput) =>
     }
 
     const provider: ProviderDefinition = PROVIDER_DEFINITIONS[config.provider];
+    const custom = config.provider === "openai_compatible";
+
+    if (
+      custom &&
+      (config.baseUrl === undefined ||
+        normalizeCustomEndpoint(config.baseUrl) !== config.baseUrl ||
+        !PROVIDER_DEFINITIONS.openai_compatible.validation.modelPattern.test(
+          config.model,
+        ))
+    ) {
+      return yield* new ReviewProviderError({
+        provider: config.provider,
+        reason: "bad_request",
+        status: null,
+        detail: "Invalid custom endpoint or model",
+      });
+    }
 
     const request = protocolAdapters[provider.protocol](
       config,
@@ -616,6 +637,10 @@ const requestReview = (config: ReviewerConfig, input: ReviewInput) =>
         }),
       catch: (cause) => requestFailed(config.provider, null, String(cause)),
     });
+
+    if (custom && !response.ok) {
+      return yield* providerErrorFor(config.provider, response.status, "");
+    }
 
     const body = yield* Effect.tryPromise({
       try: () => response.text(),

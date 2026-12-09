@@ -39,6 +39,9 @@ export const runnerJobs = sqliteTable(
     // The run's ReviewRequest as JSON, so a claim can rebuild the prompt
     // without the Workflow's parameters.
     request: text("request").notNull(),
+    runnerId: text("runner_id").notNull().default("claude_actions"),
+    protocolVersion: integer("protocol_version").notNull().default(1),
+    modelId: text("model_id"),
     status: text("status", { enum: runnerJobStatuses }).notNull(),
     // The GitHub Actions run that claimed the job; only it may report.
     githubRunId: text("github_run_id"),

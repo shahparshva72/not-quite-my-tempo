@@ -12,6 +12,7 @@ import {
   reportRunnerJob,
   repositoryReviewRunner,
   RUNNER_MODELS,
+  RUNNER_DEFINITIONS,
   RUNNER_WORKFLOW_FILE,
   runnerModelFor,
   RunnerResultSink,
@@ -145,6 +146,44 @@ describe("runner jobs", () => {
 
     expect(second.jobId).toBe(first.jobId);
     expect(first.jobId).toMatch(/^rj_[0-9a-f]{32}$/);
+  });
+
+  it("pins the Claude model and v1 protocol, including across issue retries", async () => {
+    await env.DB.prepare(
+      "UPDATE repositories SET runner_model = 'claude-opus-5-5' WHERE id = 1",
+    ).run();
+    const { jobId } = await issue();
+
+    await env.DB.prepare(
+      "UPDATE repositories SET runner_model = NULL WHERE id = 1",
+    ).run();
+    expect(await issue()).toEqual({ jobId });
+    const body = { pullRequestNumber: 7, headSha: HEAD_SHA };
+
+    expect(Result.isFailure(await run(claimRunnerJob(claims(), body, 2)))).toBe(
+      true,
+    );
+    expect(await run(claimRunnerJob(claims(), body))).toMatchObject({
+      success: {
+        job: {
+          runnerId: "claude_actions",
+          protocolVersion: 1,
+          modelId: "claude-opus-5-5",
+        },
+      },
+    });
+    expect(
+      Result.isFailure(
+        await run(
+          reportRunnerJob(
+            claims(),
+            jobId,
+            { outcome: "cancelled", inputTokens: null, outputTokens: null },
+            2,
+          ),
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("lets one GitHub Actions run claim the job, and only that run", async () => {
@@ -557,6 +596,16 @@ describe("runner routes", () => {
 
 describe("runner workflow template", () => {
   const yaml = runnerWorkflowYaml("https://fletcher.test");
+
+  it("renders the Claude registry definition without changing the v1 URLs", () => {
+    const runner = RUNNER_DEFINITIONS.claude_actions;
+
+    expect(Object.keys(RUNNER_DEFINITIONS)).toEqual(["claude_actions"]);
+    expect(yaml).toContain(`@${runner.cliVersion}`);
+    expect(yaml).toContain(`--allowedTools "${runner.allowedTools.join(",")}"`);
+    expect(yaml).toContain("/runner/v1/claim");
+    expect(yaml).toContain("/runner/v1/jobs/$JOB/result");
+  });
 
   it("runs only on pull_request, with the secret in the review step alone", () => {
     expect(yaml).toContain("  pull_request: # never pull_request_target");

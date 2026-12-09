@@ -10,6 +10,7 @@ import {
   FLETCHER_SYSTEM_PROMPT,
   GeminiReview,
   GeminiFinding,
+  normalizeCustomEndpoint,
   Review,
   ReviewFinding,
   PROVIDER_DEFINITIONS,
@@ -217,12 +218,13 @@ describe("review provider registry", () => {
       openai: "openai-responses",
       anthropic: "anthropic-messages",
       openrouter: "openai-chat-compatible",
+      openai_compatible: "openai-chat-compatible",
     });
     expect(
       REVIEW_KEY_CHOICES.filter(({ enablement }) => enablement.byok).map(
         ({ vendor }) => vendor,
       ),
-    ).toEqual(["google", "openrouter"]);
+    ).toEqual(["google", "openrouter", "openai_compatible"]);
     expect([...ENABLED_VENDORS]).toEqual(["google"]);
   });
 
@@ -243,6 +245,66 @@ describe("review provider registry", () => {
     });
     expect(fetch.calls()).toBe(0);
   });
+});
+
+describe("custom compatible endpoints", () => {
+  it.each([
+    "http://api.example.com/v1",
+    "https://localhost/v1",
+    "https://sub.localhost/v1",
+    "https://service.internal/v1",
+    "https://api.example.com:8443/v1",
+    "https://secret@api.example.com/v1",
+    "https://127.1/v1",
+    "https://0x7f000001/v1",
+    "https://10.0.0.1/v1",
+    "https://169.254.169.254/v1",
+    "https://[::1]/v1",
+    "https://api.example.com/v1?secret=value",
+  ])("rejects %s", (url) => {
+    expect(normalizeCustomEndpoint(url)).toBeUndefined();
+  });
+
+  it("normalizes the public origin, preserving the API base path", () => {
+    expect(normalizeCustomEndpoint(" HTTPS://API.Example.COM:443/v1/ ")).toBe(
+      "https://api.example.com/v1",
+    );
+  });
+
+  it.each([302, 401, 500])(
+    "rejects HTTP %s without reading or exposing its response body",
+    async (status) => {
+      const response = new Response("private upstream detail", {
+        status,
+        headers: { location: "https://other.example.com" },
+      });
+
+      const fetchImpl: typeof fetch = (url, init) => {
+        expect(url).toBe("https://api.example.com/v1/chat/completions");
+        expect(init?.redirect).toBe("manual");
+
+        return Promise.resolve(response);
+      };
+
+      const error = await Effect.runPromise(
+        Effect.flip(
+          runReview({
+            provider: "openai_compatible",
+            baseUrl: "https://api.example.com/v1",
+            model: "vendor/model:1",
+            fetch: { fetchImpl, calls: () => 0 },
+            maxRetries: 0,
+          }),
+        ),
+      );
+
+      expect(error).toMatchObject({
+        status,
+        detail: `Custom endpoint HTTP ${status}`,
+      });
+      expect(response.bodyUsed).toBe(false);
+    },
+  );
 });
 
 describe("Reviewer on OpenRouter", () => {
