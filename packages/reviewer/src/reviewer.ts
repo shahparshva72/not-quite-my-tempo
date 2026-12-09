@@ -3,7 +3,6 @@ import {
   Duration,
   Effect,
   Layer,
-  Match,
   Option,
   Predicate,
   Schedule,
@@ -24,20 +23,16 @@ import type { ReviewerError } from "./errors.js";
 import { buildReviewUserPrompt, buildSystemPrompt } from "./prompt.js";
 import type { GeminiReviewInput } from "./prompt.js";
 import {
+  ANTHROPIC_VERSION,
+  PROVIDER_DEFINITIONS,
+  providerAuthHeaders,
+} from "./providers.js";
+import type { ProtocolId, ProviderDefinition } from "./providers.js";
+import {
   GeminiReview,
   geminiResponseJsonSchema,
   reviewJsonSchema,
 } from "./schema.js";
-
-export const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com";
-
-export const VERTEX_API_BASE_URL = "https://aiplatform.googleapis.com";
-
-export const OPENAI_API_BASE_URL = "https://api.openai.com";
-
-export const ANTHROPIC_API_BASE_URL = "https://api.anthropic.com";
-
-const ANTHROPIC_VERSION = "2023-06-01";
 
 /** The platform key's model when GEMINI_MODEL isn't set, and the trial's. */
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
@@ -54,12 +49,7 @@ const DEFAULT_MAX_RETRIES = 3;
 // the Martian benchmark a 39k-token prompt thought for 43k tokens and hit
 // 180s on every attempt, then finished within 360s. Seven minutes leaves
 // the run-review step (10 minutes) room to fetch repository context first.
-const DEFAULT_TIMEOUT_MILLIS: Readonly<Record<ReviewProvider, number>> = {
-  gemini_api: 420_000,
-  vertex_express: 420_000,
-  openai: 420_000,
-  anthropic: 420_000,
-};
+const DEFAULT_TIMEOUT_MILLIS = 420_000;
 
 // No request sets a temperature. Every supported model reasons before it
 // answers: Claude 5.5+ and GPT reasoning models reject sampling settings,
@@ -262,12 +252,12 @@ const decodeEnvelope =
 // below): on PR #30's diff, headers came at 221s without them and 37s with.
 const GEMINI_METHOD = "streamGenerateContent?alt=sse";
 
-const geminiUrl = (config: ReviewerConfig) => {
-  if (config.provider !== "vertex_express") {
-    return `${config.baseUrl ?? GEMINI_API_BASE_URL}/v1beta/models/${config.model}:${GEMINI_METHOD}`;
-  }
+const geminiUrl = (config: ReviewerConfig, provider: ProviderDefinition) => {
+  const base = config.baseUrl ?? provider.baseUrl;
 
-  const base = config.baseUrl ?? VERTEX_API_BASE_URL;
+  if (config.provider !== "vertex_express") {
+    return `${base}/v1beta/models/${config.model}:${GEMINI_METHOD}`;
+  }
 
   return config.vertexProject === undefined
     ? `${base}/v1/publishers/google/models/${config.model}:${GEMINI_METHOD}`
@@ -321,11 +311,12 @@ const readGeminiStream = (provider: ReviewProvider, body: string) =>
 const geminiRequest = (
   config: ReviewerConfig,
   input: GeminiReviewInput,
+  provider: ProviderDefinition,
 ): ProviderRequest => ({
-  url: geminiUrl(config),
+  url: geminiUrl(config, provider),
   headers: {
     "content-type": "application/json",
-    "x-goog-api-key": config.apiKey,
+    ...providerAuthHeaders(provider.auth, config.apiKey),
   },
   body: JSON.stringify({
     systemInstruction: {
@@ -351,11 +342,12 @@ const geminiRequest = (
 const openAiRequest = (
   config: ReviewerConfig,
   input: GeminiReviewInput,
+  provider: ProviderDefinition,
 ): ProviderRequest => ({
-  url: `${config.baseUrl ?? OPENAI_API_BASE_URL}/v1/responses`,
+  url: `${config.baseUrl ?? provider.baseUrl}/v1/responses`,
   headers: {
     "content-type": "application/json",
-    authorization: `Bearer ${config.apiKey}`,
+    ...providerAuthHeaders(provider.auth, config.apiKey),
   },
   body: JSON.stringify({
     model: config.model,
@@ -414,11 +406,12 @@ const openAiRequest = (
 const anthropicRequest = (
   config: ReviewerConfig,
   input: GeminiReviewInput,
+  provider: ProviderDefinition,
 ): ProviderRequest => ({
-  url: `${config.baseUrl ?? ANTHROPIC_API_BASE_URL}/v1/messages`,
+  url: `${config.baseUrl ?? provider.baseUrl}/v1/messages`,
   headers: {
     "content-type": "application/json",
-    "x-api-key": config.apiKey,
+    ...providerAuthHeaders(provider.auth, config.apiKey),
     "anthropic-version": ANTHROPIC_VERSION,
   },
   body: JSON.stringify({
@@ -468,12 +461,11 @@ const anthropicRequest = (
     ),
 });
 
-const providerRequest = (config: ReviewerConfig, input: GeminiReviewInput) =>
-  Match.value(config.provider).pipe(
-    Match.when("openai", () => openAiRequest(config, input)),
-    Match.when("anthropic", () => anthropicRequest(config, input)),
-    Match.orElse(() => geminiRequest(config, input)),
-  );
+const protocolAdapters = {
+  gemini: geminiRequest,
+  "openai-responses": openAiRequest,
+  "anthropic-messages": anthropicRequest,
+} satisfies Record<ProtocolId, typeof geminiRequest>;
 
 const requestFailed = (
   provider: ReviewProvider,
@@ -489,7 +481,22 @@ const requestFailed = (
 
 const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
   Effect.gen(function* () {
-    const request = providerRequest(config, input);
+    if (!Object.hasOwn(PROVIDER_DEFINITIONS, config.provider)) {
+      return yield* new ReviewProviderError({
+        provider: config.provider,
+        reason: "bad_request",
+        status: null,
+        detail: "Unknown review provider",
+      });
+    }
+
+    const provider = PROVIDER_DEFINITIONS[config.provider];
+
+    const request = protocolAdapters[provider.protocol](
+      config,
+      input,
+      provider,
+    );
 
     const fetchImpl =
       config.fetchImpl ??
@@ -535,8 +542,7 @@ const requestReview = (config: ReviewerConfig, input: GeminiReviewInput) =>
 
 /** A Reviewer for one provider, key, and model, built per review run. */
 export const ReviewerLive = (config: ReviewerConfig) => {
-  const timeoutMillis =
-    config.timeoutMillis ?? DEFAULT_TIMEOUT_MILLIS[config.provider];
+  const timeoutMillis = config.timeoutMillis ?? DEFAULT_TIMEOUT_MILLIS;
 
   const retrySchedule = Schedule.exponential(
     Duration.millis(config.retryBaseMillis ?? DEFAULT_RETRY_BASE_MILLIS),

@@ -1,11 +1,8 @@
 import { Data, Effect, Option } from "effect";
 
 import type { GeminiProvider } from "./catalog.js";
-import {
-  DEFAULT_GEMINI_MODEL,
-  GEMINI_API_BASE_URL,
-  VERTEX_API_BASE_URL,
-} from "./reviewer.js";
+import { PROVIDER_DEFINITIONS, providerAuthHeaders } from "./providers.js";
+import { DEFAULT_GEMINI_MODEL } from "./reviewer.js";
 
 /** Neither Google API accepted the key, and at least one couldn't answer. */
 export class GeminiKeyCheckError extends Data.TaggedError(
@@ -60,8 +57,14 @@ export const checkGeminiKey = (
       );
 
     const gemini = yield* ask(
-      `${config.geminiBaseUrl ?? GEMINI_API_BASE_URL}/v1beta/models?pageSize=1`,
-      { method: "GET", headers: { "x-goog-api-key": apiKey } },
+      `${config.geminiBaseUrl ?? PROVIDER_DEFINITIONS.gemini_api.baseUrl}/v1beta/models?pageSize=1`,
+      {
+        method: "GET",
+        headers: providerAuthHeaders(
+          PROVIDER_DEFINITIONS.gemini_api.auth,
+          apiKey,
+        ),
+      },
     );
 
     if (gemini === "accepted") {
@@ -69,12 +72,15 @@ export const checkGeminiKey = (
     }
 
     const vertex = yield* ask(
-      `${config.vertexBaseUrl ?? VERTEX_API_BASE_URL}/v1/publishers/google/models/${config.model ?? DEFAULT_GEMINI_MODEL}:countTokens`,
+      `${config.vertexBaseUrl ?? PROVIDER_DEFINITIONS.vertex_express.baseUrl}/v1/publishers/google/models/${config.model ?? DEFAULT_GEMINI_MODEL}:countTokens`,
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-goog-api-key": apiKey,
+          ...providerAuthHeaders(
+            PROVIDER_DEFINITIONS.vertex_express.auth,
+            apiKey,
+          ),
         },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: "ok" }] }],

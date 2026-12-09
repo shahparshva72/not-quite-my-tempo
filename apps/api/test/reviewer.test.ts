@@ -4,10 +4,13 @@ import {
   buildReviewUserPrompt,
   buildRunnerSystemPrompt,
   buildSystemPrompt,
+  ENABLED_VENDORS,
   filterReviewBySeverity,
   FLETCHER_RUTHLESS_SYSTEM_PROMPT,
   FLETCHER_SYSTEM_PROMPT,
   GeminiReview,
+  PROVIDER_DEFINITIONS,
+  REVIEW_KEY_CHOICES,
   Reviewer,
   ReviewerLive,
 } from "@not-quite-my-tempo/reviewer";
@@ -193,6 +196,48 @@ const runReview = ({ fetch, ...overrides }: ReviewRun) =>
       }),
     ),
   );
+
+describe("review provider registry", () => {
+  it("registers the native protocols without enabling new vendors", () => {
+    expect(
+      Object.fromEntries(
+        Object.values(PROVIDER_DEFINITIONS).map(({ id, protocol }) => [
+          id,
+          protocol,
+        ]),
+      ),
+    ).toEqual({
+      gemini_api: "gemini",
+      vertex_express: "gemini",
+      openai: "openai-responses",
+      anthropic: "anthropic-messages",
+    });
+    expect(
+      REVIEW_KEY_CHOICES.filter(({ enablement }) => enablement.byok).map(
+        ({ vendor }) => vendor,
+      ),
+    ).toEqual(["google"]);
+    expect([...ENABLED_VENDORS]).toEqual(["google"]);
+  });
+
+  it("rejects an unregistered provider before making a request", async () => {
+    const fetch = fakeFetch(() => geminiResponse());
+
+    // SAFETY: Exercise the runtime guard with a value outside the static union.
+    const provider = "unknown" as ReviewerConfig["provider"];
+
+    const error = await Effect.runPromise(
+      Effect.flip(runReview({ fetch, provider })),
+    );
+
+    expect(error._tag).toBe("ReviewProviderError");
+    expect(error).toMatchObject({
+      reason: "bad_request",
+      detail: "Unknown review provider",
+    });
+    expect(fetch.calls()).toBe(0);
+  });
+});
 
 describe("Reviewer on the Gemini API", () => {
   it("sends a structured-output request to the configured model", async () => {
